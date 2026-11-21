@@ -1,6 +1,6 @@
 {
   "name": "wexley-space",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "Wexley Space Corporation - a 2D rocket-building space programme game",
   "scripts": {
     "test": "vitest run",
@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "check": "npm run typecheck && npm run lint && npm test && vite build"
+    "check": "npm run typecheck && npm run lint && npm test && vite build",
+    "package": "node packaging/package.mjs"
   },
   "type": "module",
   "private": true,
