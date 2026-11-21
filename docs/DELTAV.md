@@ -12,8 +12,8 @@ Brindle and Pip are exactly as in Milestone 1.
 - **Leaving or arriving at a body** from or into a circular orbit at radius `r`:
   `dv = sqrt(v_inf^2 + 2 mu / r) - sqrt(mu / r)`, with `v_inf` the hyperbolic excess speed the
   Hohmann transfer needs at that end (the Oberth burn).
-- **Low orbit** is the lowest safe circular orbit: 80 km on Brindle; elsewhere 10% above the
-  rails floor (the atmosphere top, or the highest terrain + 500 m), rounded up. The `<body>-orbit`
+- **Low orbit** is a low, safe circular orbit: 80 km on Brindle; elsewhere the rails floor (the
+  atmosphere top, or the highest terrain + 500 m) plus 10% plus 2 km, rounded up to a kilometre. The `<body>-orbit`
   fixtures sit higher than this, for the view.
 - **Landing / take-off on airless bodies:** the burn down from low orbit on a transfer ellipse to
   the surface, then killing the speed at the ground, less the surface rotation, plus 10% for
@@ -62,9 +62,12 @@ and well inside Tassel's orbit.
 | Bluster | 7 | 0.99 | 1.41 | 1.10 | 1.10 |
 | Hush | 7 | 0.56 | 0.80 | 0.61 | 0.61 |
 
-Ochre's air is too thin for parachutes alone: at 0.08 atm the drag is about a twelfth of
-Brindle's, so plan on a powered final descent. Veil's air is thick enough to land on chutes,
-but taking off again needs close to 5 km/s, and engines lose thrust at 4.8 atm.
+Ochre's air is thin: sea-level density is 0.09 kg/m³ against Brindle's 1.225. With a third of
+Brindle's gravity, a parachute's terminal speed there is about twice Brindle's
+(sqrt((3.1 / 0.09) / (9.81 / 1.225)), about 2.1). That is untested against the parts' crash tolerances, so budget for a short
+powered touchdown. Veil's air is thick enough to land on chutes, but taking off again needs
+close to 5 km/s. Engines also lose a lot there: Isp falls linearly with pressure past 1 atm (the
+small liquid engine drops from 320 s to about 80 s at 4.8 atm). It never goes below zero.
 
 ## From low Brindle orbit (80 km)
 
@@ -73,7 +76,7 @@ but taking off again needs close to 5 km/s, and engines lose thrust at 4.8 atm.
 | Pip | 0.87 | 0.31 | 1.19 | 1.79 | 6.2 h | 0.5 h |
 | Morrow | 0.95 | 0.18 | 1.13 | 1.34 | 43.0 h | 0.5 h |
 | Veil | 1.09 | 1.30 | 2.38 | chutes | 43.1 d | 155.4 d |
-| Ochre | 1.09 | 0.61 | 1.70 | + ~0.7 powered | 76.8 d | 241.3 d |
+| Ochre | 1.09 | 0.61 | 1.70 | chutes + a short powered touchdown | 76.8 d | 241.3 d |
 | Grist (direct, via Ochre) | 1.09 | 0.54 | 1.64 | 1.75 | 76.8 d | 241.3 d |
 | Cinder | 1.70 | 2.35 | 4.05 | 4.93 | 32.0 d | 35.9 d |
 | Bombast | 1.85 | 2.98 | 4.83 | no surface | 245.9 d | 123.2 d |
@@ -102,7 +105,7 @@ Reading the table:
 Stage delta-v is `Isp * g0 * ln(wet / dry)` with `g0 = 9.80665`.
 
 - **Intern One** (the reference rocket, 4.79 km/s vacuum in total) arrives in low Brindle orbit
-  with roughly 1.2-1.5 km/s left in its upper stage. That is enough for a Pip or Morrow flyby
+  with an estimated 1.2-1.5 km/s left in its upper stage (4.79 less the 3.2-3.6 km/s ascent). That is enough for a Pip or Morrow flyby
   or orbit, or a capture burn with nothing left to come home on. It cannot land on either.
 - **A crewed transfer stage** (`pod-s`, `chute-s`, `engine-s-vac`, two `tank-s-2000`) carries
   about 4.2 km/s once in orbit: 5.65 t wet, 1.65 t dry, Isp 345 s. That covers a Pip landing

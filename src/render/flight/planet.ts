@@ -98,6 +98,8 @@ function bandWave(i: number, a: number, ut: number, rotationPeriod: number): num
   return 0.55 * Math.sin(n1 * x + i * 1.9) + 0.3 * Math.sin(n2 * x + i * 0.7) + 0.15 * Math.sin(n3 * x + i * 2.3);
 }
 
+const isStar = (b: BodyDef): boolean => b.kind === 'star' || b.parent === null;
+
 export class PlanetRenderer {
   readonly container = new Container();
   /** Other bodies in the sky, behind everything else here. */
@@ -152,6 +154,9 @@ export class PlanetRenderer {
     const centreSurface = Math.atan2(cy, cx) - rotation;
     const maxH = body.terrain?.maxHeight ?? 0;
     const gas = body.kind === 'gas' || (!body.terrain && body.parent !== null);
+    // In the star's own sphere of influence (interplanetary cruise) the star is not ground: it
+    // is drawn as a sky disc like any other body, and there is no limb, rim or pad.
+    const star = isStar(body);
     const centre = offsetToScreen(view, -cx, -cy);
 
     const push = (r: number, worldAngle: number, out: number[]) => {
@@ -206,11 +211,17 @@ export class PlanetRenderer {
 
     // --- Rings: a translucent annulus in the orbital plane ------------------------------------
     const rings = body.rings;
-    const ringBand = rings
-      ? sector(rings.inner, rings.outer, () => rings.outer, rings.inner, Math.min(view.ppm, 0.05))
-      : null;
+    // Only the part of the annulus within two view-radii of the camera, with the texture
+    // coordinate remapped to match, so no vertex lands far off-screen when flying through it.
+    const ringOut = rings ? Math.min(rings.outer, distance + 2 * viewR) : 0;
+    const ringIn = rings ? Math.max(rings.inner, distance - 2 * viewR) : 0;
+    const ringBand =
+      rings && ringOut > ringIn
+        ? sector(ringIn, ringOut, () => ringOut, ringIn, Math.min(view.ppm, 0.05))
+        : null;
     if (rings && ringBand) {
-      this.rings.set(ringBand.outer, ringBand.inner, 0, 1);
+      const span = rings.outer - rings.inner;
+      this.rings.set(ringBand.outer, ringBand.inner, (rings.outer - ringOut) / span, (rings.outer - ringIn) / span);
       this.rings.mesh.tint = rings.colour;
       this.rings.mesh.alpha = 0.9;
     } else {
@@ -238,7 +249,9 @@ export class PlanetRenderer {
     const surfaceR = palette
       ? (a: number) => body.radius - cloudDip * (0.5 + 0.5 * bandWave(0, a, ut, body.rotationPeriod))
       : (a: number) => body.radius + terrainHeight(body, a);
-    const ground = sector(body.radius - (palette ? cloudDip : 0), body.radius + maxH, surfaceR, null, view.ppm);
+    const ground = star
+      ? null
+      : sector(body.radius - (palette ? cloudDip : 0), body.radius + maxH, surfaceR, null, view.ppm);
     this.samples = ground ? ground.outer.length / 2 : 0;
     this.edge.clear();
     if (ground) {
@@ -252,7 +265,7 @@ export class PlanetRenderer {
 
     // --- Depth shading under rocky ground ----------------------------------------------------
     const crustDepth = Math.max(0.05 * body.radius, 3 * maxH);
-    if (ground && !palette) {
+    if (ground && !palette && !star) {
       // Stop the shading band at the closing arc when it would reach far below the screen, and
       // shorten the gradient to match, so no vertex goes far off-screen.
       const shallow = closingRadius > 0 && 3 * viewR < crustDepth;
@@ -340,24 +353,25 @@ export class PlanetRenderer {
     const rot = screenRotation(view);
     const cr = Math.cos(rot);
     const sr = Math.sin(rot);
-    const occR = body.radius + 0.5 * (body.terrain?.maxHeight ?? 0);
+    // The parent body hides what is behind it, except the star (drawn as a disc here instead).
+    const occR = isStar(body) ? 0 : body.radius + 0.5 * (body.terrain?.maxHeight ?? 0);
     const root = system.bodies[system.rootId];
     const rootPos: Vec2 = bodyAbsoluteState(system, root.id, ut).pos;
 
     for (const other of Object.values(system.bodies)) {
-      if (other.id === body.id) continue;
+      if (other.id === body.id && !isStar(other)) continue;
       const p = bodyAbsoluteState(system, other.id, ut).pos;
       const dx = p.x - camX;
       const dy = p.y - camY;
       const dist = Math.hypot(dx, dy);
       if (dist <= other.radius * 1.001) continue;
       const proj = skyProjection(dist, other.radius, view.ppm, skyPx);
-      const star = other.kind === 'star' || other.parent === null;
+      const star = isStar(other);
       const extent = proj.radiusPx * (other.rings ? other.rings.outer / other.radius : 1);
       if (!star && extent < 1.2) continue;
       const ux = dx / dist;
       const uy = dy / dist;
-      const vis = skyVisibility(view.centre.x, view.centre.y, ux, uy, dist, other.radius, occR);
+      const vis = occR > 0 ? skyVisibility(view.centre.x, view.centre.y, ux, uy, dist, other.radius, occR) : 1;
       if (vis <= 0.01) continue;
       // Direction on screen (Pixi: y down).
       const sx = view.width / 2 + (ux * cr - uy * sr) * proj.distPx;
