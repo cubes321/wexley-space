@@ -1,47 +1,60 @@
 import { render } from 'preact';
-import type { Container } from 'pixi.js';
 import type { GameContext, Scene, SceneMount } from '../../app/scene';
-import { stageStats, totalDeltaVVac } from '../../core/vessel/massProps';
-import { STARTER_ROCKET } from '../../data/starterRocket';
-import { buildVesselContainer } from '../../render/parts';
-import { PlaceholderPanel } from '../../ui/PlaceholderPanel';
+import { ALL_PARTS } from '../../data/parts';
+import { BuilderUI } from '../../ui/builder/BuilderUI';
+import { createBuilderStore, type BuilderStore } from './store';
+import { createWorkspace, type Workspace } from './workspace';
 
 /**
- * SESSION 0 PLACEHOLDER for the rocket builder. Session S4 replaces this whole file (keep the
- * `createScene` export). It shows the starter rocket and a Launch button so the scene flow works.
+ * The rocket builder (S4). State logic lives in model.ts (pure, unit-tested) behind the signal
+ * store in store.ts; workspace.ts draws the rocket with Pixi and turns pointer input into store
+ * actions; src/ui/builder holds the Preact panels.
+ *
+ * Debug handle: `window.__builder` = { store, workspace } while the builder is showing.
  */
 export function createScene(): Scene {
   let ctx: GameContext;
-  let rocket: Container;
+  let mount: SceneMount;
+  let store: BuilderStore;
+  let workspace: Workspace;
+  const cleanup: (() => void)[] = [];
 
   return {
     simulates: false,
-    enter(c: GameContext, mount: SceneMount) {
+    enter(c: GameContext, m: SceneMount) {
       ctx = c;
-      rocket = buildVesselContainer(STARTER_ROCKET.parts, ctx.catalogue, { x: 0, y: -5.2 });
-      mount.layer.addChild(rocket);
-      const stats = stageStats(STARTER_ROCKET, ctx.catalogue);
-      render(
-        <PlaceholderPanel title="ROCKET BUILDER" owner="S4">
-          <div>Blueprint: {STARTER_ROCKET.name}</div>
-          <div>Delta-v (vacuum): {Math.round(totalDeltaVVac(stats))} m/s</div>
-          <div>Liftoff thrust-to-weight: {stats[0].twr.toFixed(2)}</div>
-          <button
-            id="launch"
-            style={{ marginTop: '10px', padding: '6px 14px', cursor: 'pointer' }}
-            onClick={() => ctx.scenes.launch(STARTER_ROCKET)}
-          >
-            Launch
-          </button>
-        </PlaceholderPanel>,
-        mount.ui,
-      );
+      mount = m;
+      store = createBuilderStore(ctx.catalogue, ctx.system, (bp) => ctx.scenes.launch(bp));
+      workspace = createWorkspace(ctx.app, mount.layer, store);
+      const parts = ALL_PARTS.filter((p) => ctx.catalogue[p.id]);
+      render(<BuilderUI store={store} parts={parts} onGrab={workspace.beginPaletteDrag} />, mount.ui);
+
+      cleanup.push(ctx.input.on('escape', () => store.cancelHeld()));
+      const onKey = (e: KeyboardEvent) => {
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+        if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+          e.preventDefault();
+          store.undo();
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      cleanup.push(() => window.removeEventListener('keydown', onKey));
+
+      const w = window as unknown as { __builder?: unknown };
+      w.__builder = { store, workspace };
+      cleanup.push(() => delete w.__builder);
     },
     frame() {
-      const { width, height } = ctx.app.screen;
-      rocket.scale.set(Math.min(height / 18, 60));
-      rocket.position.set(width / 2, height / 2);
+      // The builder zooms with its own canvas wheel listener; drop the shared wheel total so it
+      // does not leak into the next scene.
+      ctx.input.consumeWheel();
+      workspace.frame();
     },
-    exit() {},
+    exit() {
+      for (const fn of cleanup.splice(0)) fn();
+      workspace.destroy();
+      render(null, mount.ui);
+    },
   };
 }

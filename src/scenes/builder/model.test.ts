@@ -1,0 +1,398 @@
+import { describe, expect, it } from 'vitest';
+import type { Blueprint, BlueprintPart, Vec2 } from '../../core/types';
+import { PART_CATALOGUE as CAT } from '../../data/parts';
+import { STARTER_ROCKET } from '../../data/starterRocket';
+import { HALDEN_SYSTEM } from '../../data/system';
+import {
+  addStage,
+  attachAssembly,
+  autoStages,
+  designFromBlueprint,
+  deletePart,
+  emptyDesign,
+  findSnap,
+  mirrorOf,
+  moveToStage,
+  newAssembly,
+  partAt,
+  pickUp,
+  placeRoot,
+  removeStage,
+  resetStaging,
+  stackTargets,
+  stageEntries,
+  toBlueprint,
+  type Design,
+} from './model';
+import { designReport } from './report';
+
+const SNAP = 0.5;
+
+/** Simulate the player dropping a palette part with its centre at `point`. */
+function drop(d: Design, defId: string, point: Vec2, symmetry = false): Design {
+  const asm = newAssembly(defId, CAT);
+  if (d.parts.length === 0) {
+    const next = placeRoot(d, CAT, asm);
+    expect(next.parts.length).toBe(1);
+    return next;
+  }
+  const snap = findSnap(d, CAT, asm, point, SNAP, symmetry);
+  if (!snap) throw new Error(`No snap for ${defId} at ${point.x},${point.y}`);
+  return attachAssembly(d, CAT, asm, snap);
+}
+
+const starterPos = (id: string) => STARTER_ROCKET.parts.find((p) => p.id === id)!.pos;
+
+/** Build Intern One top-down, the way a player would, aiming at the reference positions. */
+function buildInternOne(): Design {
+  let d = emptyDesign('Intern One');
+  d = drop(d, 'pod-s', { x: 0, y: 0 });
+  d = drop(d, 'chute-s', starterPos('chute'));
+  d = drop(d, 'tank-s-2000', starterPos('tank-u'));
+  d = drop(d, 'engine-s-liquid', starterPos('engine-u'));
+  d = drop(d, 'decoupler-s', starterPos('decoupler'));
+  d = drop(d, 'tank-s-2000', starterPos('tank-l1'));
+  d = drop(d, 'tank-s-2000', starterPos('tank-l2'));
+  d = drop(d, 'tank-s-2000', starterPos('tank-l3'));
+  d = drop(d, 'engine-s-liquid', starterPos('engine-l'));
+  d = drop(d, 'fin-s', starterPos('fin-left'), true);
+  return d;
+}
+
+/**
+ * Structural equivalence: match parts by def and position (1 mm), then compare parents,
+ * attachments, flips and stages through that matching.
+ */
+function expectEquivalent(a: Blueprint, b: Blueprint): void {
+  expect(a.parts.length).toBe(b.parts.length);
+  const match = new Map<string, string>();
+  for (const p of a.parts) {
+    const q = b.parts.find(
+      (q) => q.defId === p.defId && Math.abs(q.pos.x - p.pos.x) < 1e-3 && Math.abs(q.pos.y - p.pos.y) < 1e-3,
+    );
+    expect(q, `no counterpart for ${p.id} (${p.defId})`).toBeDefined();
+    match.set(p.id, q!.id);
+  }
+  expect(new Set(match.values()).size).toBe(a.parts.length);
+  expect(match.get(a.rootId)).toBe(b.rootId);
+  for (const p of a.parts) {
+    const q = b.parts.find((x) => x.id === match.get(p.id))!;
+    expect(p.parentId === null ? null : match.get(p.parentId)).toBe(q.parentId);
+    expect(p.attach).toEqual(q.attach);
+    expect(p.flip).toBe(q.flip);
+    expect(p.stage).toBe(q.stage);
+  }
+}
+
+describe('building Intern One by hand', () => {
+  it('yields a blueprint equivalent to STARTER_ROCKET', () => {
+    const bp = toBlueprint(buildInternOne())!;
+    expect(bp.name).toBe('Intern One');
+    expectEquivalent(bp, STARTER_ROCKET);
+  });
+
+  it('gives the same staging whatever the build order', () => {
+    // Lower stage first, parachute last, fins before the bottom engine.
+    let d = emptyDesign('Intern One');
+    d = drop(d, 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', starterPos('tank-u'));
+    d = drop(d, 'engine-s-liquid', starterPos('engine-u'));
+    d = drop(d, 'decoupler-s', starterPos('decoupler'));
+    d = drop(d, 'tank-s-2000', starterPos('tank-l1'));
+    d = drop(d, 'tank-s-2000', starterPos('tank-l2'));
+    d = drop(d, 'tank-s-2000', starterPos('tank-l3'));
+    d = drop(d, 'fin-s', starterPos('fin-left'), true);
+    d = drop(d, 'engine-s-liquid', starterPos('engine-l'));
+    d = drop(d, 'chute-s', starterPos('chute'));
+    expectEquivalent(toBlueprint(d)!, STARTER_ROCKET);
+  });
+
+  it('shows the reference readouts', () => {
+    const r = designReport(toBlueprint(buildInternOne()), CAT, HALDEN_SYSTEM);
+    expect(r.wetMass).toBe(11_240);
+    expect(r.totalDeltaVVac).toBeGreaterThan(4_780);
+    expect(r.totalDeltaVVac).toBeLessThan(4_800);
+    expect(r.rows[0].sl.twr.toFixed(2)).toBe('1.53');
+    expect(r.rows.map((x) => x.stage)).toEqual([0, 1, 2]);
+    expect(r.rows[0].sl.burnTime).toBeGreaterThan(0);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('round-trips through a blueprint', () => {
+    const d = buildInternOne();
+    const bp = toBlueprint(d)!;
+    const back = designFromBlueprint(JSON.parse(JSON.stringify(bp)), CAT);
+    expect(back.autoStaging).toBe(true);
+    expect(toBlueprint(back)).toEqual(bp);
+    // Loading the reference rocket itself works too, and new parts get unused ids.
+    const ref = designFromBlueprint(STARTER_ROCKET, CAT);
+    expectEquivalent(toBlueprint(ref)!, STARTER_ROCKET);
+    const more = drop(ref, 'fin-s', { x: -1.0, y: -1.95 }, true);
+    const ids = more.parts.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain('p1');
+  });
+});
+
+describe('placement rules', () => {
+  it('only starts a design with a command part', () => {
+    const d = emptyDesign();
+    expect(placeRoot(d, CAT, newAssembly('tank-s-2000', CAT)).parts).toHaveLength(0);
+    const ok = placeRoot(d, CAT, newAssembly('probe-s', CAT));
+    expect(ok.parts).toHaveLength(1);
+    expect(ok.parts[0].pos).toEqual({ x: 0, y: 0 });
+    expect(ok.rootId).toBe(ok.parts[0].id);
+  });
+
+  it('does not offer nodes already in use', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    expect(stackTargets(d, CAT, newAssembly('tank-s-2000', CAT))).toHaveLength(2);
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    const targets = stackTargets(d, CAT, newAssembly('tank-s-2000', CAT));
+    // pod top, tank bottom; the pod's bottom node and the tank's top node are taken.
+    expect(targets.map((t) => t.attach)).toEqual([
+      { kind: 'stack', parentNode: 'top', childNode: 'bottom' },
+      { kind: 'stack', parentNode: 'bottom', childNode: 'top' },
+    ]);
+    // A nose cone has only a bottom node, so it is only offered upward-facing nodes.
+    const nose = stackTargets(d, CAT, newAssembly('nose-s', CAT));
+    expect(nose).toHaveLength(1);
+    expect(nose[0].pos.y).toBeCloseTo(0.55 + 0.5, 9);
+  });
+
+  it('snaps to the nearest node within range and nowhere else', () => {
+    const d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    const asm = newAssembly('tank-s-2000', CAT);
+    const below = findSnap(d, CAT, asm, { x: 0.2, y: -1.4 }, SNAP, false)!;
+    expect(below.attach).toEqual({ kind: 'stack', parentNode: 'bottom', childNode: 'top' });
+    expect(below.pos).toEqual({ x: 0, y: -1.55 });
+    expect(findSnap(d, CAT, asm, { x: 5, y: -1.4 }, SNAP, false)).toBeNull();
+  });
+
+  it('places radial parts on either side, snapped to a grid, and refuses overlaps', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    const fin = newAssembly('fin-s', CAT);
+    const left = findSnap(d, CAT, fin, { x: -1.1, y: -1.93 }, SNAP, false)!;
+    expect(left.attach).toEqual({ kind: 'radial', side: 'left', offsetY: -0.4 });
+    expect(left.mirror).toBeNull();
+    const right = findSnap(d, CAT, fin, { x: 1.0, y: -1.55 }, SNAP, false)!;
+    expect(right.attach).toEqual({ kind: 'radial', side: 'right', offsetY: 0 });
+    d = attachAssembly(d, CAT, fin, right);
+    expect(d.parts.find((p) => p.defId === 'fin-s')!.flip).toBe(true);
+    // The same spot is now taken.
+    expect(findSnap(d, CAT, fin, { x: 1.0, y: -1.55 }, 0.05, false)).toBeNull();
+    // Parts that are not radially attachable never snap to sides.
+    expect(findSnap(d, CAT, newAssembly('tank-s-1000', CAT), { x: -1.2, y: -1.55 }, 0.3, false)).toBeNull();
+  });
+
+  it('places a symmetric pair and picks the pair up together', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'fin-s', { x: -1, y: -1.95 }, true);
+    const fins = d.parts.filter((p) => p.defId === 'fin-s');
+    expect(fins).toHaveLength(2);
+    expect(fins.map((f) => f.flip)).toEqual([false, true]);
+    expect(fins.map((f) => f.pos.x)).toEqual([-1, 1]);
+    expect(mirrorOf(d.parts, fins[0].id)).toBe(fins[1].id);
+
+    const picked = pickUp(d, CAT, fins[1].id, true)!;
+    expect(picked.design.parts.filter((p) => p.defId === 'fin-s')).toHaveLength(0);
+    expect(picked.held.parts).toHaveLength(1);
+    // Without symmetry only the one fin comes off.
+    expect(deletePart(d, CAT, fins[0].id, false).parts.filter((p) => p.defId === 'fin-s')).toHaveLength(1);
+  });
+
+  it('picks up a subtree and re-attaches it elsewhere', () => {
+    let d = buildInternOne();
+    const decoupler = d.parts.find((p) => p.defId === 'decoupler-s')!;
+    const picked = pickUp(d, CAT, decoupler.id, true)!;
+    expect(picked.held.parts.map((p) => p.defId)).toEqual([
+      'decoupler-s', 'tank-s-2000', 'tank-s-2000', 'tank-s-2000', 'engine-s-liquid', 'fin-s', 'fin-s',
+    ]);
+    expect(picked.held.parts[0].pos).toEqual({ x: 0, y: 0 });
+    expect(picked.design.parts).toHaveLength(4);
+    // Put it straight back where it was.
+    d = picked.design;
+    const snap = findSnap(d, CAT, picked.held, starterPos('decoupler'), SNAP, true)!;
+    d = attachAssembly(d, CAT, picked.held, snap);
+    expectEquivalent(toBlueprint(d)!, STARTER_ROCKET);
+  });
+
+  it('empties the design when the root is picked up', () => {
+    const picked = pickUp(buildInternOne(), CAT, buildInternOne().rootId!, false)!;
+    expect(picked.design.parts).toHaveLength(0);
+    expect(picked.design.rootId).toBeNull();
+    expect(picked.held.parts).toHaveLength(11);
+    expect(toBlueprint(picked.design)).toBeNull();
+    const back = placeRoot(picked.design, CAT, picked.held);
+    expectEquivalent(toBlueprint({ ...back, name: 'Intern One' })!, STARTER_ROCKET);
+  });
+
+  it('lets radial parts hang past the end of their parent', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -3.3 });
+    // Legs reach below the engine bell; at least 0.3 m of the leg stays beside the tank.
+    d = drop(d, 'legs-s', { x: -0.8, y: -3.5 }, true);
+    const legs = d.parts.filter((p) => p.defId === 'legs-s');
+    expect(legs).toHaveLength(2);
+    expect(legs[0].attach).toEqual({ kind: 'radial', side: 'left', offsetY: -1.9 });
+    const legFoot = legs[0].pos.y - CAT['legs-s'].size.h / 2;
+    const bell = -3.3 - CAT['engine-s-liquid'].size.h / 2;
+    expect(legFoot).toBeLessThan(bell);
+  });
+
+  it('finds the part under the pointer', () => {
+    const d = buildInternOne();
+    const id = partAt(d, CAT, { x: -1.0, y: -9.85 });
+    expect(d.parts.find((p) => p.id === id)!.defId).toBe('fin-s');
+    expect(partAt(d, CAT, { x: 5, y: 5 })).toBeNull();
+  });
+});
+
+describe('radial boosters', () => {
+  /** A core stage with two radially decoupled boosters, built with symmetry. */
+  function boosterRocket(): Design {
+    let d = emptyDesign('Spin-off');
+    d = drop(d, 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'chute-s', { x: 0, y: 0.7 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -3.3 });
+    d = drop(d, 'decoupler-s', { x: 0, y: -4.25 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -5.45 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -7.2 });
+    d = drop(d, 'decoupler-radial', { x: -0.75, y: -5.45 }, true);
+    const brackets = d.parts.filter((p) => p.defId === 'decoupler-radial');
+    expect(brackets).toHaveLength(2);
+    // Booster onto the left bracket's outer side; symmetry puts the copy on the right bracket.
+    d = drop(d, 'booster-s-solid', { x: -1.4, y: -5.45 }, true);
+    return d;
+  }
+
+  it('mirrors onto the partner bracket, outward only', () => {
+    const d = boosterRocket();
+    const boosters = d.parts.filter((p) => p.defId === 'booster-s-solid');
+    expect(boosters).toHaveLength(2);
+    expect(boosters.map((b) => b.pos.x)).toEqual([-1.4, 1.4]);
+    expect(boosters.map((b) => b.attach)).toEqual([
+      { kind: 'radial', side: 'left', offsetY: 0 },
+      { kind: 'radial', side: 'right', offsetY: 0 },
+    ]);
+    const brackets = d.parts.filter((p) => p.defId === 'decoupler-radial');
+    expect(boosters.map((b) => b.parentId)).toEqual(brackets.map((b) => b.id));
+    // A nose cone on one booster gets a twin on the other.
+    const nosed = drop(d, 'nose-s', { x: -1.4, y: -5.45 + 2.5 }, true);
+    expect(nosed.parts.filter((p) => p.defId === 'nose-s').map((p) => p.pos.x)).toEqual([-1.4, 1.4]);
+  });
+
+  it('lights the core with the boosters, then drops them, then stages normally', () => {
+    const d = boosterRocket();
+    const stageOf = (defId: string) => [...new Set(d.parts.filter((p) => p.defId === defId).map((p) => p.stage))];
+    const engines = d.parts.filter((p) => p.defId === 'engine-s-liquid');
+    expect(stageOf('booster-s-solid')).toEqual([0]);
+    expect(engines.map((e) => e.stage).sort()).toEqual([0, 2]); // core with boosters, upper later
+    expect(stageOf('decoupler-radial')).toEqual([1]);
+    expect(stageOf('decoupler-s')).toEqual([2]);
+    expect(stageOf('chute-s')).toEqual([3]);
+    const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    expect(r.rows).toHaveLength(4);
+    expect(r.rows[0].sl.twr).toBeGreaterThan(1);
+  });
+});
+
+describe('staging editor', () => {
+  it('keeps manual changes when more parts are added', () => {
+    let d = buildInternOne();
+    const chute = d.parts.find((p) => p.defId === 'chute-s')!;
+    const lower = d.parts.find((p) => p.defId === 'engine-s-liquid' && p.stage === 0)!;
+    // Move the parachute down into stage 1 (with the decoupler): stage 2 disappears.
+    d = moveToStage(d, [chute.id], 1);
+    expect(d.autoStaging).toBe(false);
+    expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(1);
+    expect(d.stageCount).toBe(2);
+    // Add fins to the upper tank.
+    d = drop(d, 'fin-s', { x: -1.0, y: -1.95 }, true);
+    expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(1);
+    expect(d.parts.find((p) => p.id === lower.id)!.stage).toBe(0);
+    // Reset restores the defaults.
+    d = resetStaging(d, CAT);
+    expect(d.autoStaging).toBe(true);
+    expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(2);
+  });
+
+  it('keeps manual stages intact through a pick-up and put-back', () => {
+    let d = buildInternOne();
+    const chute = d.parts.find((p) => p.defId === 'chute-s')!;
+    d = moveToStage(d, [chute.id], 1); // stages: 0 lower engine; 1 decoupler, upper engine, chute
+    const decoupler = d.parts.find((p) => p.defId === 'decoupler-s')!;
+    const picked = pickUp(d, CAT, decoupler.id, true)!;
+    // While held, the remaining parts keep their numbers (stage 0 is temporarily empty).
+    expect(picked.design.parts.find((p) => p.id === chute.id)!.stage).toBe(1);
+    const snap = findSnap(picked.design, CAT, picked.held, starterPos('decoupler'), SNAP, true)!;
+    const back = attachAssembly(picked.design, CAT, picked.held, snap);
+    const stageOf = (pred: (p: BlueprintPart) => boolean) => back.parts.filter(pred).map((p) => p.stage);
+    expect(stageOf((p) => p.defId === 'chute-s')).toEqual([1]);
+    expect(stageOf((p) => p.defId === 'decoupler-s')).toEqual([1]);
+    expect(stageOf((p) => p.defId === 'engine-s-liquid').sort()).toEqual([0, 1]);
+    expect(back.stageCount).toBe(2);
+  });
+
+  it('adds, inserts and removes stages', () => {
+    let d = buildInternOne();
+    expect(stageEntries(d, CAT).map((row) => row.map((e) => e.defId))).toEqual([
+      ['engine-s-liquid'],
+      ['engine-s-liquid', 'decoupler-s'],
+      ['chute-s'],
+    ]);
+    d = addStage(d);
+    expect(d.stageCount).toBe(4);
+    expect(stageEntries(d, CAT)[3]).toEqual([]);
+    // Move the chute into the new empty last stage: the gap it leaves closes up.
+    const chute = d.parts.find((p) => p.defId === 'chute-s')!;
+    d = moveToStage(d, [chute.id], 3);
+    expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(2);
+    // Insert a new first stage holding the upper engine.
+    const upper = d.parts.find((p) => p.defId === 'engine-s-liquid' && p.stage === 1)!;
+    d = moveToStage(d, [upper.id], -1);
+    expect(d.parts.find((p) => p.id === upper.id)!.stage).toBe(0);
+    expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(3);
+    // Remove stage 0: its parts join stage 0's neighbour.
+    d = removeStage(d, 0);
+    expect(d.parts.find((p) => p.id === upper.id)!.stage).toBe(0);
+    expect(Math.max(...d.parts.map((p) => p.stage))).toBe(2);
+  });
+
+  it('assigns default stages to new parts after manual edits', () => {
+    let d = drop(emptyDesign(), 'probe-s', { x: 0, y: 0 });
+    d = addStage(d);
+    expect(d.autoStaging).toBe(false);
+    d = drop(d, 'tank-s-1000', { x: 0, y: -0.75 });
+    d = drop(d, 'engine-s-vac', { x: 0, y: -1.9 });
+    expect(d.parts.find((p) => p.defId === 'engine-s-vac')!.stage).toBe(0);
+  });
+
+  it('autoStages leaves passive parts unstaged', () => {
+    const stages = autoStages(STARTER_ROCKET.parts, CAT);
+    const byDef = (p: BlueprintPart) => stages.get(p.id);
+    for (const p of STARTER_ROCKET.parts) expect(byDef(p)).toBe(p.stage);
+  });
+});
+
+describe('reports', () => {
+  it('flags missing parachute and weak first stage', () => {
+    let d = drop(emptyDesign(), 'pod-m', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-1000', { x: 0, y: -1.3 });
+    d = drop(d, 'engine-s-vac', { x: 0, y: -2.45 });
+    const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some((w) => w.includes('thrust-to-weight'))).toBe(true);
+    expect(r.warnings.some((w) => w.includes('parachute'))).toBe(true);
+  });
+
+  it('refuses an empty design', () => {
+    const r = designReport(null, CAT, HALDEN_SYSTEM);
+    expect(r.errors.length).toBe(1);
+  });
+});
