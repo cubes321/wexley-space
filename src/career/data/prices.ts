@@ -43,6 +43,12 @@ export const PART_PRICES: Record<string, number> = {
   // Landing
   'legs-s': 600,
   'legs-m': 1_100,
+  // Science (S14, Wave 4b)
+  'sci-thermometer': 400,
+  'sci-barometer': 600,
+  'sci-materials': 2_000,
+  'sci-scoop': 1_200,
+  'antenna-s': 1_500,
 };
 
 /** Credits per kilogram of propellant. */
