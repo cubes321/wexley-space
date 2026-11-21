@@ -1,5 +1,6 @@
 import { batch, computed, signal } from '@preact/signals';
 import type { Blueprint, PartCatalogue, StarSystem, Vec2 } from '../../core/types';
+import type { CareerPort } from '../../career/port';
 import { STARTER_ROCKET } from '../../data/starterRocket';
 import {
   browserStore,
@@ -36,6 +37,10 @@ import { designReport, readoutEnvironments } from './report';
 /**
  * The builder's live state, as Preact signals. The UI and the Pixi workspace read these; every
  * change goes through the actions below, which call the pure functions in model.ts.
+ *
+ * Career mode (S12): `career()` answers prices, funds, locked parts and whether a rocket may
+ * launch (it returns null in sandbox, and then nothing about the builder changes). `budget`
+ * is the current design's cost against the funds; `launch()` refuses with the career's reason.
  */
 
 /** Where the working design is kept between visits (not one of the named designs). */
@@ -49,6 +54,7 @@ export function createBuilderStore(
   system: StarSystem,
   launch: (bp: Blueprint) => void,
   storage: KeyValueStore | null = browserStore(),
+  career: () => CareerPort | null = () => null,
 ) {
   const design = signal<Design>(initialDesign());
   const held = signal<Assembly | null>(null);
@@ -68,6 +74,14 @@ export function createBuilderStore(
 
   const blueprint = computed(() => toBlueprint(design.value));
   const report = computed(() => designReport(blueprint.value, catalogue, system, readoutEnv.value));
+  /** Career mode: what the design costs, what is left after it, and whether it may launch. null in sandbox. */
+  const budget = computed(() => {
+    const c = career();
+    if (!c) return null;
+    const bp = blueprint.value;
+    const check = bp ? c.checkLaunch(bp) : { ok: false as const, cost: 0, reason: 'Nothing to launch.' };
+    return { funds: c.funds, cost: check.cost, left: c.funds - check.cost, ok: check.ok, reason: check.ok ? null : check.reason };
+  });
 
   function initialDesign(): Design {
     try {
@@ -135,6 +149,8 @@ export function createBuilderStore(
     fitRequest,
     blueprint,
     report,
+    budget,
+    career,
     envs,
     readoutEnv,
 
@@ -306,6 +322,11 @@ export function createBuilderStore(
       const errors = report.value.errors;
       if (!bp || errors.length) {
         say(errors[0] ?? 'Nothing to launch.', 'error');
+        return false;
+      }
+      const b = budget.value;
+      if (b && !b.ok) {
+        say(b.reason ?? 'Launch refused.', 'error');
         return false;
       }
       held.value = null;

@@ -79,4 +79,11 @@ export const BUILDER_CSS = `
 .wxb-hint { color: #8d96a6; font-size: 11px; text-align: center; }
 .wxb-toast { background: rgba(14, 18, 27, 0.95); border: 1px solid #f28c28; border-radius: 4px; padding: 6px 12px; }
 .wxb-toast-bad { border-color: #e0524f; color: #ff8a80; }
+
+.wxb-budget { white-space: nowrap; margin-right: 8px; font-size: 12px; }
+.wxb-budget b { font-family: ui-monospace, Consolas, monospace; }
+.wxb-budget.wxb-bad b { color: #ff8a80; }
+.wxb-price { color: #f2c48a; font-family: ui-monospace, Consolas, monospace; }
+.wxb-card.wxb-locked { opacity: 0.45; cursor: not-allowed; }
+.wxb-lock { margin-left: auto; color: #8d96a6; font-size: 12px; }
 `;

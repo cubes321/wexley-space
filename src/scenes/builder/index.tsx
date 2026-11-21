@@ -24,10 +24,10 @@ export function createScene(): Scene {
     enter(c: GameContext, m: SceneMount) {
       ctx = c;
       mount = m;
-      store = createBuilderStore(ctx.catalogue, ctx.system, (bp) => ctx.scenes.launch(bp));
+      store = createBuilderStore(ctx.catalogue, ctx.system, (bp) => ctx.scenes.launch(bp), undefined, () => ctx.career);
       workspace = createWorkspace(ctx.app, mount.layer, store);
       const parts = ALL_PARTS.filter((p) => ctx.catalogue[p.id]);
-      render(<BuilderUI store={store} parts={parts} onGrab={workspace.beginPaletteDrag} />, mount.ui);
+      render(<BuilderUI store={store} parts={parts} onGrab={workspace.beginPaletteDrag} onExit={() => ctx.scenes.goTo('hub')} />, mount.ui);
 
       cleanup.push(ctx.input.on('escape', () => store.cancelHeld()));
       const onKey = (e: KeyboardEvent) => {

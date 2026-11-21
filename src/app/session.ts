@@ -154,6 +154,11 @@ export class GameSession {
     this.bump();
   }
 
+  /** A plain notice for the toasts (for the app: a refused launch, say). */
+  notify(text: string, kind: CareerNotice['kind'] = 'info'): void {
+    this.toast([{ kind, text }]);
+  }
+
   dismissToast(id: number): void {
     this.toasts.value = this.toasts.value.filter((t) => t.id !== id);
   }

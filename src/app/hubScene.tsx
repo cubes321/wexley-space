@@ -7,6 +7,8 @@ import { Backdrop } from '../render/tracking/backdrop';
 import { TimeBar } from '../ui/tracking/TimeBar';
 import { TRACKING_CSS } from '../ui/tracking/style';
 import { isCrewed } from '../core/save';
+import { crewSummary, formatFunds } from '../career';
+import { CAREER_CSS } from '../career/scenes/common';
 import type { Memo } from './flightRecord';
 import type { GameContext, Scene, SceneMount } from './scene';
 import { SavesPanel } from './savesUI';
@@ -15,7 +17,8 @@ import { APP_CSS, Buttons, ConfirmDialog, MemoBody, Panel } from './ui';
 
 /**
  * The programme hub (S11): three doors (Vehicle Assembly, Tracking Station, the launch pad),
- * the programme's standing report, and the save slots. Time keeps running here with warp; the
+ * the programme's standing report, and the save slots. In career mode (S12) the header shows
+ * funds and science, and three more doors lead to Mission Control, Research and Staff. Time keeps running here with warp; the
  * world gets neutral flight input apart from warp (`flightInput: false`).
  *
  * Params: `{ message?: string }` shown once at the top.
@@ -45,6 +48,9 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
   void ctx.session.revision.value; // re-render when saves or the fleet change
   const session = ctx.session;
   const padNames = v.pad.map((p) => p.name).join(', ');
+  const career = session.career;
+  const offered = career ? career.contracts.list.filter((c) => c.status === 'offered').length : 0;
+  const active = career ? career.contracts.list.filter((c) => c.status === 'active').length : 0;
   const warp = (step: number) => {
     for (let i = 0; i < Math.abs(step); i++) ctx.input.queueWarp(step > 0 ? 1 : -1);
   };
@@ -59,7 +65,7 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
   };
   return (
     <div class="wxa wxt">
-      <style>{APP_CSS + TRACKING_CSS}</style>
+      <style>{APP_CSS + TRACKING_CSS + CAREER_CSS}</style>
       <div class="wxt-top">
         <div class="wxt-back">
           <Buttons items={[{ label: '‹ Main menu', onClick: () => ctx.scenes.goTo('start') }]} />
@@ -93,6 +99,18 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
             </form>
           )}
         </div>
+        {career && (
+          <div class="wxc-balance" data-balance title="Career mode: the programme's budget and science">
+            <div>
+              <span>Funds</span>
+              <b data-funds>{formatFunds(career.funds)}</b>
+            </div>
+            <div>
+              <span>Science</span>
+              <b data-science>{career.science.toLocaleString('en-GB')}</b>
+            </div>
+          </div>
+        )}
         <TimeBar ut={v.ut} warpIndex={v.warpIndex} notice={model.notice.value} onWarp={warp} />
       </div>
       <div class="wxh-wrap">
@@ -146,6 +164,30 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
             )}
           </div>
         </div>
+        {career && (
+          <div class="wxh-doors" style={{ marginTop: '12px' }}>
+            <button type="button" class="wxh-door" data-door="missions" onClick={() => ctx.scenes.goTo('missions')}>
+              <span class="wxt-kicker">Door 4</span>
+              <h2>Mission Control</h2>
+              <p>Contracts from the board: an advance on signing, the rest on delivery.</p>
+              <span class="wxh-status">
+                {offered} on offer, {active} active.
+              </span>
+            </button>
+            <button type="button" class="wxh-door" data-door="research" onClick={() => ctx.scenes.goTo('research')}>
+              <span class="wxt-kicker">Door 5</span>
+              <h2>Research &amp; Development</h2>
+              <p>Where science becomes approved parts. Under construction.</p>
+              <span class="wxh-status">Science on file: {career.science.toLocaleString('en-GB')}.</span>
+            </button>
+            <button type="button" class="wxh-door" data-door="staff" onClick={() => ctx.scenes.goTo('staff')}>
+              <span class="wxt-kicker">Door 6</span>
+              <h2>Staff</h2>
+              <p>The people who sit on top of the rockets. HR is compiling a roster.</p>
+              <span class="wxh-status">{crewSummary(career)}</span>
+            </button>
+          </div>
+        )}
         <div class="wxh-cols">
           <Panel kicker="Internal memo · Office of the Programme Director" heading={v.memo?.title ?? 'Programme status'}>
             {v.memo ? (
