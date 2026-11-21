@@ -421,3 +421,78 @@ describe('game session: career mode (S12)', () => {
   });
 });
 
+
+describe('game session: crew and onboarding (S15)', () => {
+  it('a rocket scrapped on the pad sends its crew back to their desks; one terminated in orbit loses them', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.career!.crew.roster[0].status).toBe('assigned');
+    session.leaveFlight();
+    expect(session.clearPad('scrap')).toBe(1);
+    expect(session.career!.crew.roster[0].status).toBe('available');
+    expect(session.toasts.value.at(-1)!.text).toMatch(/stood down and sent back to their desks/);
+    // Launching over a rocket left on the pad (no prompt: the session clears the site itself).
+    session.launchRocket(STARTER_ROCKET);
+    session.leaveFlight();
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.career!.crew.roster.filter((m) => m.status === 'assigned')).toHaveLength(1);
+    expect(session.career!.crew.roster.some((m) => m.status === 'lost')).toBe(false);
+    // In orbit, terminated from the tracking station: lost.
+    world.state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+    const v = world.state.vessels.find((x) => x.id === world.state.activeVesselId)!;
+    session.career!.crew.roster[3].status = 'assigned';
+    session.career!.crew.roster[3].vesselId = v.id;
+    session.career!.crew.roster[3].vesselName = v.name;
+    expect(session.terminate(v.id)).toBe(true);
+    expect(session.career!.crew.roster[3].status).toBe('lost');
+  });
+
+  it('onboarding: career only, follows the scene, survives saves, and is not undone by a revert', () => {
+    const { session, store } = setup();
+    session.newProgramme('Sandbox');
+    session.setScene('hub');
+    expect(session.tutorial).toBeNull();
+    expect(session.hint.value).toBeNull();
+
+    session.newProgramme('Career', 'career');
+    session.setScene('hub');
+    expect(session.hint.value?.id).toBe('hub-contracts');
+    session.dismissHint();
+    expect(session.hint.value).toBeNull();
+    // The dismissal is on file at once.
+    const again = setup(store);
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.session.tutorial!.done).toEqual(['hub-contracts']);
+
+    session.launchRocket(STARTER_ROCKET);
+    session.setScene('flight');
+    expect(session.hint.value?.id).toBe('pad-launch');
+    session.dismissHint();
+    expect(session.revertToLaunch()).toBe(true);
+    session.observe();
+    expect(session.hint.value).toBeNull(); // dismissed memos stay dismissed through a revert
+    expect(session.tutorial!.done).toContain('pad-launch');
+
+    // Switched off from the hub.
+    session.setOnboarding(false);
+    expect(session.tutorial!.off).toBe(true);
+    const later = setup(store);
+    expect(later.session.continueProgramme().ok).toBe(true);
+    expect(later.session.tutorial!.off).toBe(true);
+  });
+
+  it('a Wave 4a career save (anonymous volunteers, no onboarding state) loads with the founding crew', () => {
+    const { session, store } = setup();
+    session.newProgramme('Old career', 'career');
+    const raw = JSON.parse(store.data.get(STORAGE_KEYS.auto)!);
+    raw.career.crew = { roster: [] };
+    delete raw.app.tutorial;
+    store.data.set(STORAGE_KEYS.auto, JSON.stringify(raw));
+    const again = setup(store);
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.session.career!.crew.roster).toHaveLength(4);
+    expect(again.session.tutorial).toEqual({ off: false, done: [], showing: null });
+    expect(again.session.launchRocket(STARTER_ROCKET).ok).toBe(true);
+  });
+});
