@@ -24,6 +24,7 @@ import {
   handleDirection,
   layoutPlan,
   nearestOnLayout,
+  unwrapDragUt,
   nextNodeId,
   type PlanLayout,
   planClosestApproach,
@@ -56,7 +57,8 @@ import { type FocusItem, MapUI, type MapTooltip, type MapUiModel } from '../../u
  * Manoeuvre nodes (S7): click the trajectory to add a node there (on an Ap/Pe marker: at that
  * apsis); click a node to select it; drag its prograde / retrograde / radial handles (the
  * further out, the faster the burn grows); wheel over a handle for fine steps, over the node to
- * shift it in time; drag the node along the trajectory; right-click it or press Delete to remove
+ * shift it in time; drag the node along the trajectory (on a closed orbit, round and round: past the
+ * starting point it carries on into the next orbit); right-click it or press Delete to remove
  * it. The node panel has the numbers and -/+ buttons. Every change goes through
  * `ctx.world.setManeuverNodes`.
  *
@@ -575,10 +577,13 @@ export function createScene(): Scene {
       drag.moved = true;
       const layout = layoutUnder(drag.nodeId);
       const hit = layout ? nearestOnLayout(layout, camera, camera.centre, mouse.x, mouse.y) : null;
-      if (hit) {
+      if (layout && hit) {
         const nodes = vesselNodes();
         const i = nodes.findIndex((n) => n.id === (drag as { nodeId: string }).nodeId);
-        if (i >= 0) changeNode(nodes[i].id, { ut: clampNodeUt(hit.ut, nodes, i, ctx.world.state.ut) - nodes[i].ut });
+        // On a closed orbit the drag may carry on past the starting point into later orbits.
+        const pl = layout.patches.find((p) => p.index === hit.patchIndex);
+        const ut = i >= 0 && pl ? unwrapDragUt(hit.ut, nodes[i].ut, pl) : hit.ut;
+        if (i >= 0) changeNode(nodes[i].id, { ut: clampNodeUt(ut, nodes, i, ctx.world.state.ut) - nodes[i].ut });
       }
     }
   }
