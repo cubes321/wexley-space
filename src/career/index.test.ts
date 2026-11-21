@@ -26,7 +26,7 @@ describe('career state', () => {
     // Missing optional slices are repaired with defaults (a Wave 4b slice may not exist yet in old saves).
     const { crew: _crew, tech: _tech, scienceData: _sd, ...rest } = good;
     const repaired = readCareer(rest);
-    expect(repaired.crew).toEqual({ roster: [] });
+    expect(repaired.crew).toEqual(newCareer().crew);
     expect(repaired.tech).toEqual({ unlocked: [] });
     expect(repaired.scienceData).toEqual({ log: [] });
   });
@@ -37,7 +37,7 @@ describe('the minimal Wave 4b modules', () => {
     const c = newCareer();
     expect(isPartUnlocked(c, 'pod-s')).toBe(true);
     expect(buyTech(c, 'anything', 0).ok).toBe(false);
-    expect(hireCrew(c, 0).ok).toBe(false);
+    expect(hireCrew(c, 0).ok).toBe(true);
   });
 });
 

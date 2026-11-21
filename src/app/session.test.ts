@@ -363,7 +363,7 @@ describe('game session: career mode (S12)', () => {
     expect(session.careerPort!.recoveryEstimate(id)).toMatchObject({ refund: 18_905, fraction: 0.95 });
     expect(session.recover()).toBe(true);
     expect(session.career!.funds).toBe(45_000 - 19_900 + 18_905);
-    expect(session.toasts.value.map((t) => t.kind)).toEqual(['charge', 'payment']);
+    expect(session.toasts.value.map((t) => t.kind)).toEqual(['charge', 'crew', 'payment', 'crew']);
     expect(session.memo.value!.lines.join(' ')).toMatch(/Money in: recovery refund §18,905\. Money out: launch §19,900\. Net for the flight: −§995/);
   });
 
