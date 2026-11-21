@@ -230,6 +230,20 @@ describe('placement rules', () => {
     expectEquivalent(toBlueprint({ ...back, name: 'Intern One' })!, STARTER_ROCKET);
   });
 
+  it('lets radial parts hang past the end of their parent', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -3.3 });
+    // Legs reach below the engine bell; at least 0.3 m of the leg stays beside the tank.
+    d = drop(d, 'legs-s', { x: -0.8, y: -3.5 }, true);
+    const legs = d.parts.filter((p) => p.defId === 'legs-s');
+    expect(legs).toHaveLength(2);
+    expect(legs[0].attach).toEqual({ kind: 'radial', side: 'left', offsetY: -1.9 });
+    const legFoot = legs[0].pos.y - CAT['legs-s'].size.h / 2;
+    const bell = -3.3 - CAT['engine-s-liquid'].size.h / 2;
+    expect(legFoot).toBeLessThan(bell);
+  });
+
   it('finds the part under the pointer', () => {
     const d = buildInternOne();
     const id = partAt(d, CAT, { x: -1.0, y: -9.85 });
@@ -306,6 +320,23 @@ describe('staging editor', () => {
     d = resetStaging(d, CAT);
     expect(d.autoStaging).toBe(true);
     expect(d.parts.find((p) => p.id === chute.id)!.stage).toBe(2);
+  });
+
+  it('keeps manual stages intact through a pick-up and put-back', () => {
+    let d = buildInternOne();
+    const chute = d.parts.find((p) => p.defId === 'chute-s')!;
+    d = moveToStage(d, [chute.id], 1); // stages: 0 lower engine; 1 decoupler, upper engine, chute
+    const decoupler = d.parts.find((p) => p.defId === 'decoupler-s')!;
+    const picked = pickUp(d, CAT, decoupler.id, true)!;
+    // While held, the remaining parts keep their numbers (stage 0 is temporarily empty).
+    expect(picked.design.parts.find((p) => p.id === chute.id)!.stage).toBe(1);
+    const snap = findSnap(picked.design, CAT, picked.held, starterPos('decoupler'), SNAP, true)!;
+    const back = attachAssembly(picked.design, CAT, picked.held, snap);
+    const stageOf = (pred: (p: BlueprintPart) => boolean) => back.parts.filter(pred).map((p) => p.stage);
+    expect(stageOf((p) => p.defId === 'chute-s')).toEqual([1]);
+    expect(stageOf((p) => p.defId === 'decoupler-s')).toEqual([1]);
+    expect(stageOf((p) => p.defId === 'engine-s-liquid').sort()).toEqual([0, 1]);
+    expect(back.stageCount).toBe(2);
   });
 
   it('adds, inserts and removes stages', () => {

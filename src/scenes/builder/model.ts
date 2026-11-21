@@ -60,6 +60,8 @@ export interface Snap extends SnapTarget {
 export const DEFAULT_DESIGN_NAME = 'Untitled Initiative';
 /** Radial offsets snap to this grid (m). */
 export const RADIAL_GRID = 0.05;
+/** A radial part must overlap its parent's side by at least this much (m) vertically. */
+export const RADIAL_MIN_OVERLAP = 0.3;
 /** Boxes may overlap by this much (m) before a placement is refused. */
 const OVERLAP_TOLERANCE = 0.02;
 
@@ -279,7 +281,8 @@ export function radialTarget(
   // On a part that is itself stuck to a side, only its outward side is free.
   const side: 'left' | 'right' =
     parent.attach?.kind === 'radial' ? parent.attach.side : point.x < parent.pos.x ? 'left' : 'right';
-  const half = pdef.size.h / 2;
+  // The child may hang past the parent's ends as long as RADIAL_MIN_OVERLAP of it stays alongside.
+  const half = Math.max(pdef.size.h / 2, (pdef.size.h + rootDef.size.h) / 2 - RADIAL_MIN_OVERLAP);
   const raw = Math.max(-half, Math.min(half, point.y - parent.pos.y));
   const offsetY = Math.round(raw / RADIAL_GRID) * RADIAL_GRID + 0; // +0 turns -0 into 0
   const attach: Attachment = { kind: 'radial', side, offsetY: Number(offsetY.toFixed(6)) };
@@ -351,7 +354,6 @@ export function findSnap(
     for (const parent of design.parts) {
       const pdef = getPartDef(catalogue, parent.defId);
       if (!pdef.acceptsRadial) continue;
-      if (Math.abs(point.y - parent.pos.y) > pdef.size.h / 2 + maxDist) continue;
       const t = radialTarget(design, catalogue, asm, parent.id, point);
       if (t) candidates.push(t);
     }
@@ -405,8 +407,12 @@ function graft(
   };
 }
 
-/** Finish an edit: reorder, re-layout, and restage. `freshIds` are parts that need a default stage. */
-function settle(design: Design, catalogue: PartCatalogue, freshIds: readonly string[] = []): Design {
+/**
+ * Finish an edit: reorder, re-layout, and restage. `freshIds` are parts that need a default stage.
+ * With `compact` false, manual stage numbers are left exactly as they are (used while a picked-up
+ * assembly is held, so its parts' numbers still mean the same stages when it is put back).
+ */
+function settle(design: Design, catalogue: PartCatalogue, freshIds: readonly string[] = [], compact = true): Design {
   if (design.rootId === null) return { ...design, parts: [], stageCount: 0 };
   const parts = relayout(orderParentFirst(design.parts, design.rootId), catalogue);
   const auto = autoStages(parts, catalogue);
@@ -415,6 +421,10 @@ function settle(design: Design, catalogue: PartCatalogue, freshIds: readonly str
     ...p,
     stage: design.autoStaging || fresh.has(p.id) ? (auto.get(p.id) ?? -1) : p.stage,
   }));
+  if (!compact && !design.autoStaging) {
+    const top = staged.reduce((m, p) => Math.max(m, p.stage), -1);
+    return { ...design, parts: staged, stageCount: Math.max(design.stageCount, top + 1) };
+  }
   return compactStages({ ...design, parts: staged, stageCount: design.autoStaging ? 0 : design.stageCount });
 }
 
@@ -470,7 +480,9 @@ export function pickUp(
 
   const rest = design.parts.filter((p) => !dropIds.has(p.id));
   const rootGone = design.rootId !== null && dropIds.has(design.rootId);
-  const next = settle({ ...design, parts: rest, rootId: rootGone ? null : design.rootId }, catalogue);
+  // Manual stage numbers are not compacted here: the held parts still carry theirs. The design is
+  // compacted when the assembly is attached again (or binned: see compactStages).
+  const next = settle({ ...design, parts: rest, rootId: rootGone ? null : design.rootId }, catalogue, [], false);
   return { design: next, held };
 }
 

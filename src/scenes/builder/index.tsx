@@ -29,7 +29,7 @@ export function createScene(): Scene {
       const parts = ALL_PARTS.filter((p) => ctx.catalogue[p.id]);
       render(<BuilderUI store={store} parts={parts} onGrab={workspace.beginPaletteDrag} />, mount.ui);
 
-      cleanup.push(ctx.input.on('escape', () => store.discardHeld()));
+      cleanup.push(ctx.input.on('escape', () => store.cancelHeld()));
       const onKey = (e: KeyboardEvent) => {
         const t = e.target as HTMLElement | null;
         if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;

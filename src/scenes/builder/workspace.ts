@@ -124,7 +124,7 @@ export function createWorkspace(app: Application, layer: Container, store: Build
       return;
     }
     if (e.button === 2) {
-      store.discardHeld();
+      store.cancelHeld();
       return;
     }
     if (e.button !== 0) return;

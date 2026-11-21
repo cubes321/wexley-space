@@ -285,10 +285,10 @@ const noseCone: PartDef = {
 const legs: PartDef = {
   id: 'legs-s',
   name: 'Soft Landing Assurance Leg',
-  description: 'Guarantees a soft landing for the vessel, if not for its staff. Fit in pairs.',
+  description: 'Guarantees a soft landing for the vessel, if not for its staff. Fit in pairs, low down.',
   category: 'landing',
-  dryMass: 50,
-  size: { w: 0.4, h: 1.6 },
+  dryMass: 60,
+  size: { w: 0.4, h: 2.4 },
   attachNodes: [],
   radialAttachable: true,
   acceptsRadial: false,
@@ -296,12 +296,12 @@ const legs: PartDef = {
   crashTolerance: 20,
   cdA: 0.1,
   shape: {
-    // Left-side leg: housing against the parent at x = +0.2, strut out to a foot at the bottom left.
+    // Left-side leg: housing against the parent at x = +0.2, strut down and out to a foot.
     polys: [
-      { points: rect(0.16, 1.1, 0.12, 0.2), fill: PALETTE.steel },
-      { points: [0.2, -0.1, 0.12, -0.25, -0.16, -0.72, -0.06, -0.72], fill: PALETTE.charcoal },
-      { points: rect(0.34, 0.1, -0.03, -0.75), fill: PALETTE.orange },
-      { points: rect(0.16, 0.12, 0.12, 0.7), fill: PALETTE.orange },
+      { points: rect(0.16, 1.4, 0.12, 0.4), fill: PALETTE.steel },
+      { points: [0.2, -0.2, 0.12, -0.35, -0.16, -1.1, -0.06, -1.1], fill: PALETTE.charcoal },
+      { points: rect(0.34, 0.1, -0.03, -1.15), fill: PALETTE.orange },
+      { points: rect(0.16, 0.12, 0.12, 1.12), fill: PALETTE.orange },
     ],
   },
 };

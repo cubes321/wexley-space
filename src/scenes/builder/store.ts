@@ -12,6 +12,7 @@ import {
 import {
   addStage,
   attachAssembly,
+  compactStages,
   canStartWith,
   designFromBlueprint,
   emptyDesign,
@@ -57,6 +58,8 @@ export function createBuilderStore(
   /** Bumped when the workspace should re-frame the camera on the rocket. */
   const fitRequest = signal(0);
   const undoStack: Design[] = [];
+  /** The design as it was before the held assembly was picked up off it (for cancel). */
+  let pickedFrom: Design | null = null;
 
   const blueprint = computed(() => toBlueprint(design.value));
   const report = computed(() => designReport(blueprint.value, catalogue, system));
@@ -96,8 +99,19 @@ export function createBuilderStore(
   function loadBlueprint(bp: Blueprint): void {
     batch(() => {
       held.value = null;
+      pickedFrom = null;
       commit(designFromBlueprint(bp, catalogue));
       fitRequest.value++;
+    });
+  }
+
+  /** Throw the held assembly away and close any stage gaps it left. */
+  function binHeld(): void {
+    batch(() => {
+      held.value = null;
+      pickedFrom = null;
+      const d = design.value;
+      if (!d.autoStaging) commit(compactStages(d), false);
     });
   }
 
@@ -120,12 +134,28 @@ export function createBuilderStore(
     // --- Parts ---------------------------------------------------------------------------------
     /** Take a fresh part from the palette (replacing anything held). */
     pickFromPalette(defId: string): void {
+      if (held.value && !held.value.fresh) binHeld();
       held.value = newAssembly(defId, catalogue);
+      pickedFrom = null;
       message.value = null;
     },
-    /** Throw away whatever is held. */
-    discardHeld(): void {
+    /** Bin whatever is held (dropped on the palette or on empty space). */
+    discardHeld: binHeld,
+    /** Cancel (Esc, right-click): a picked-up assembly goes back where it was; a new part is dropped. */
+    cancelHeld(): void {
+      const h = held.value;
+      if (h && !h.fresh && pickedFrom) {
+        const restore = pickedFrom;
+        batch(() => {
+          held.value = null;
+          pickedFrom = null;
+          if (undoStack[undoStack.length - 1] === restore) undoStack.pop();
+          commit(restore, false);
+        });
+        return;
+      }
       held.value = null;
+      pickedFrom = null;
     },
     /** Where the held assembly would go with its root centre at `point` (null: nowhere). */
     snapFor(point: Vec2, maxDist: number): Snap | null {
@@ -150,15 +180,20 @@ export function createBuilderStore(
         if (canStartWith(d, catalogue, h)) {
           commit(placeRoot(d, catalogue, h));
           held.value = null;
+          pickedFrom = null;
           return 'placed';
         }
         say('The first part must be a command pod or probe core.', 'error');
-        held.value = null;
+        binHeld();
         return 'deleted';
       }
       const snap = findSnap(d, catalogue, h, point, maxDist, symmetry.value);
+      if (!snap) {
+        binHeld();
+        return 'deleted';
+      }
       held.value = null;
-      if (!snap) return 'deleted';
+      pickedFrom = null;
       commit(attachAssembly(d, catalogue, h, snap));
       return 'placed';
     },
@@ -166,6 +201,7 @@ export function createBuilderStore(
     pickUpPart(partId: string): boolean {
       const r = pickUp(design.value, catalogue, partId, symmetry.value);
       if (!r) return false;
+      pickedFrom = design.value;
       batch(() => {
         commit(r.design);
         held.value = r.held;
@@ -181,6 +217,7 @@ export function createBuilderStore(
       if (!prev) return;
       batch(() => {
         held.value = null;
+        pickedFrom = null;
         commit(prev, false);
       });
     },
@@ -207,6 +244,7 @@ export function createBuilderStore(
     newDesign(): void {
       batch(() => {
         held.value = null;
+        pickedFrom = null;
         commit(emptyDesign());
         fitRequest.value++;
         say('New initiative opened. Requisition a command part to begin.');
