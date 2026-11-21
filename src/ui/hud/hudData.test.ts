@@ -4,7 +4,8 @@ import { createWorld } from '../../core/world';
 import { NEUTRAL_INPUT } from '../../core/types';
 import { PART_CATALOGUE } from '../../data/parts';
 import { HALDEN_SYSTEM } from '../../data/system';
-import { eventMessage } from './events';
+import { NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../../core/world';
+import { eventMessage, warpMessage } from './events';
 import { formatDistance, formatMissionClock, formatSpeed, formatVerticalSpeed } from './format';
 import { apsides, computeHud, dialData } from './hudData';
 
@@ -115,5 +116,35 @@ describe('eventMessage', () => {
       'Stage 1 activated',
     );
     expect(eventMessage({ type: 'staged', ut: 0, vesselId: 'v2', stage: 1 }, 'v1', sys, cat)).toBeNull();
+  });
+
+  it('words a refused warp request as held, and an automatic drop as reduced', () => {
+    const held = { type: 'warpChanged' as const, ut: 0, warpIndex: 3, reason: `${WARP_REFUSED_PREFIX}in the atmosphere` };
+    expect(eventMessage(held, 'v1', sys, cat)).toBe('Time warp held at 4×: in the atmosphere');
+    expect(warpMessage(0, NODE_WARP_REASON)).toBe(`Time warp reduced to 1×: ${NODE_WARP_REASON}`);
+    expect(warpMessage(5, 'player')).toBe('Time warp 50×');
+  });
+});
+
+describe('node readout', () => {
+  it('is absent without a node', () => {
+    expect(computeHud(loadFixture('orbit', sys, cat), sys, cat)!.node).toBeNull();
+  });
+
+  it('shows delta-v, burn time, the countdown to burn start, and the burn direction for the dial', () => {
+    const state = loadFixture('orbit', sys, cat);
+    const v = state.vessels[0];
+    v.nodes = [{ id: 'n', ut: state.ut + 100, prograde: 30, radial: 40 }];
+    const node = computeHud(state, sys, cat)!.node!;
+    expect(node.deltaV).toBe(50);
+    expect(node.timeToNode).toBe(100);
+    expect(node.burnTime).toBeGreaterThan(0);
+    expect(node.timeToBurnStart).toBeCloseTo(100 - node.burnTime! / 2, 9);
+    // On a counter-clockwise circular orbit prograde is 90 degrees counter-clockwise of radial out;
+    // the burn sits atan2(40, 30) back from prograde towards radial out, and the whole frame has
+    // turned by the angle travelled in the 100 s to the node.
+    const travelled = (100 * Math.hypot(v.vel.x, v.vel.y)) / Math.hypot(v.pos.x, v.pos.y);
+    const want = travelled + Math.PI / 2 - Math.atan2(40, 30);
+    expect(Math.atan2(Math.sin(node.fromRadialOut! - want), Math.cos(node.fromRadialOut! - want))).toBeCloseTo(0, 6);
   });
 });

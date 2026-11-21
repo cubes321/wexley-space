@@ -1,5 +1,6 @@
 import type { PartCatalogue, SimEvent, StarSystem } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
+import { WARP_REFUSED_PREFIX } from '../../core/world';
 
 /**
  * One-line messages for the HUD's event line. Deadpan corporate, kept short. Returns null for
@@ -35,7 +36,17 @@ export function eventMessage(
     case 'vesselRemoved':
       return mine ? `Vessel removed: ${e.reason}` : null;
     case 'warpChanged':
-      if (e.reason === 'player') return `Time warp ${WARP_RATES[e.warpIndex] ?? 1}×`;
-      return `Time warp reduced to ${WARP_RATES[e.warpIndex] ?? 1}×: ${e.reason}`;
+      return warpMessage(e.warpIndex, e.reason);
   }
+}
+
+/**
+ * Wording for a warp change: the player's own request, a refused request (the rate is "held",
+ * it did not change), or an automatic drop with its reason.
+ */
+export function warpMessage(warpIndex: number, reason: string): string {
+  const rate = WARP_RATES[warpIndex] ?? 1;
+  if (reason === 'player') return `Time warp ${rate}×`;
+  if (reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}×: ${reason.slice(WARP_REFUSED_PREFIX.length)}`;
+  return `Time warp reduced to ${rate}×: ${reason}`;
 }

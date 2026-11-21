@@ -121,6 +121,10 @@ export const HUD_CSS = `
 .wx-retro circle { fill: none; stroke: #e5833d; stroke-width: 2; }
 .wx-retro line { stroke: #e5833d; stroke-width: 2; }
 .wx-radial { fill: #6fb4e8; }
+.wx-node-mark circle { fill: none; stroke: #7f9cff; stroke-width: 2.2; }
+.wx-node-mark line { stroke: #7f9cff; stroke-width: 2; stroke-linecap: round; }
+.wx-node { width: 190px; padding-left: 12px; border-left: 1px solid var(--wx-edge); align-self: center; font-size: 12px; }
+.wx-node .wx-title { color: #7f9cff; }
 .wx-sas { display: flex; gap: 8px; align-items: center; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
 .wx-sas-mode { padding: 2px 8px; border-radius: 3px; border: 1px solid var(--wx-edge); color: var(--wx-dim); font-weight: 700; }
 .wx-sas-on { background: var(--wx-orange); border-color: var(--wx-orange); color: #1d2028; }

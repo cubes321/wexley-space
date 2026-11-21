@@ -8,7 +8,8 @@ import {
   formatVerticalSpeed,
   formatWarp,
 } from './format';
-import type { DialData, HudData } from './hudData';
+import type { DialData, HudData, HudNode } from './hudData';
+import { formatDuration } from '../map/format';
 import { HUD_CSS } from './style';
 
 /**
@@ -39,7 +40,7 @@ export function Hud({ model }: { model: HudModel }) {
       <Instruments model={model} />
       <div class="wx-keys wx-panel">
         <b>W/S</b> throttle · <b>Z/X</b> full/cut · <b>A/D</b> rotate · <b>Space</b> stage · <b>T</b> SAS ·{' '}
-        <b>, .</b> warp · <b>M</b> map · wheel zoom
+        <b>, .</b> warp · <b>M</b> map · wheel zoom · <b>Esc</b> menu · <b>F5</b>/<b>F9</b> quicksave/load
       </div>
     </div>
   );
@@ -201,6 +202,26 @@ function Instruments({ model }: { model: HudModel }) {
           </span>
         </div>
       </div>
+      {d.node && <NodeReadout node={d.node} />}
+    </div>
+  );
+}
+
+/** The next manoeuvre node: what is left to burn and when to start. */
+function NodeReadout({ node }: { node: HudNode }) {
+  const startIn = node.timeToBurnStart;
+  const burning = startIn <= 0;
+  return (
+    <div class="wx-node">
+      <div class="wx-title">Manoeuvre node</div>
+      <Row label="Δv left" value={formatSpeed(node.deltaV)} strong />
+      <Row
+        label={burning ? 'Burn' : 'Burn starts in'}
+        value={burning ? (node.timeToNode < -(node.burnTime ?? 0) ? 'overdue' : 'now') : formatDuration(startIn)}
+        strong={burning}
+      />
+      <Row label="Burn time" value={node.burnTime === null ? 'no engine' : formatDuration(node.burnTime)} />
+      <Row label={node.timeToNode >= 0 ? 'Node in' : 'Node passed'} value={formatDuration(Math.abs(node.timeToNode))} />
     </div>
   );
 }
@@ -213,6 +234,7 @@ const at = (t: number, r: number): [number, number] => [C - r * Math.sin(t), C -
 
 function AttitudeDial({ model }: { model: HudModel }) {
   const dial = model.dial.value;
+  const node = model.data.value?.node ?? null;
   const ticks = [];
   for (let i = 0; i < 36; i++) {
     const t = (i * Math.PI) / 18;
@@ -230,6 +252,7 @@ function AttitudeDial({ model }: { model: HudModel }) {
           <RadialMarker t={dial.radialOut} />
           {dial.retrograde !== null && <ProgradeMarker t={dial.retrograde} retro />}
           {dial.prograde !== null && <ProgradeMarker t={dial.prograde} />}
+          {node && node.fromRadialOut !== null && <NodeMarker t={dial.radialOut + node.fromRadialOut} />}
           <Nose t={dial.nose} />
         </>
       )}
@@ -264,6 +287,20 @@ function ProgradeMarker({ t, retro }: { t: number; retro?: boolean }) {
       ) : (
         <circle cx={x} cy={y} r={1.8} class="wx-dot" />
       )}
+    </g>
+  );
+}
+
+/** Where the next node wants the nose: a ring with four ticks. */
+function NodeMarker({ t }: { t: number }) {
+  const [x, y] = at(t, C - 22);
+  return (
+    <g class="wx-node-mark">
+      <circle cx={x} cy={y} r={6.5} />
+      <line x1={x - 10} y1={y} x2={x - 6.5} y2={y} />
+      <line x1={x + 6.5} y1={y} x2={x + 10} y2={y} />
+      <line x1={x} y1={y - 10} x2={x} y2={y - 6.5} />
+      <line x1={x} y1={y + 6.5} x2={x} y2={y + 10} />
     </g>
   );
 }
