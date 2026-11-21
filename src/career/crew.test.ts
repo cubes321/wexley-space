@@ -14,6 +14,7 @@ import {
   crewRecovered,
   crewSummary,
   describeFirst,
+  furthestBody,
   HIRE_BASE,
   HIRE_STEP,
   hireCrew,
@@ -271,5 +272,16 @@ describe('hiring', () => {
     // Crew in flight are not around to mentor.
     assignCrew(c, vessel('v1', ['pod-m']), 0, ctx);
     expect(hirePrice(c)).toBe(Math.round((HIRE_BASE * 0.85) / 50) * 50);
+  });
+});
+
+describe('furthest body', () => {
+  it('ranks moons of home, then escape, then other planets by distance, then their moons', () => {
+    expect(furthestBody([], HALDEN_SYSTEM)).toBeNull();
+    expect(furthestBody(['pip'], HALDEN_SYSTEM)).toBe('pip');
+    expect(furthestBody(['pip', 'morrow'], HALDEN_SYSTEM)).toBe('morrow');
+    expect(furthestBody(['morrow', 'halden', 'pip'], HALDEN_SYSTEM)).toBe('halden');
+    expect(furthestBody(['halden', 'ochre', 'veil'], HALDEN_SYSTEM)).toBe('ochre'); // 7 Gm out vs 4.2 Gm in
+    expect(furthestBody(['ochre', 'bombast'], HALDEN_SYSTEM)).toBe('bombast');
   });
 });

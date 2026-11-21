@@ -1,4 +1,4 @@
-import type { BodyId, Blueprint, PartCatalogue, SimEvent, VesselId, VesselState, WorldState } from '../core/types';
+import type { BodyId, Blueprint, PartCatalogue, SimEvent, StarSystem, VesselId, VesselState, WorldState } from '../core/types';
 import { altitudeAt } from '../core/bodies/surface';
 import { makeRng } from '../core/math/rng';
 import { onStableOrbit, spaceAltitude, type ContractCondition } from './contracts';
@@ -476,6 +476,29 @@ export function standDownCrew(career: CareerState, vesselId: VesselId): CareerNo
     delete m.vesselName;
   }
   return crew.length ? [{ kind: 'crew', text: `${names(crew)} ${crew.length === 1 ? 'has' : 'have'} been stood down and sent back to their desks.`, vesselId }] : [];
+}
+
+/**
+ * The furthest of these bodies from home, by how far out they are in the system: the home
+ * world's moons (nearest first), then the star's sphere (escape), then other planets (by how far
+ * their orbit is from home's) and their moons. null when the list is empty.
+ */
+export function furthestBody(visited: readonly BodyId[], system: StarSystem): BodyId | null {
+  const home = system.bodies[system.launchSite.bodyId];
+  const homeA = home?.orbit?.a ?? 0;
+  const rank = (id: BodyId): number => {
+    const b = system.bodies[id];
+    if (!b) return -1;
+    if (id === home?.id) return 0;
+    if (b.parent === home?.id) return 1 + (b.orbit?.a ?? 0) / 1e13;
+    if (b.parent === null) return 2;
+    const planet = b.parent === system.rootId ? b : system.bodies[b.parent ?? ''];
+    const dist = Math.abs((planet?.orbit?.a ?? 0) - homeA) / 1e13;
+    return (planet === b ? 3 : 3.5) + dist;
+  };
+  let best: BodyId | null = null;
+  for (const id of visited) if (rank(id) >= 0 && (best === null || rank(id) > rank(best))) best = id;
+  return best;
 }
 
 /** How the roster reads in one line (hub, Staff scene). */
