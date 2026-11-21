@@ -15,8 +15,26 @@ areas are close together.
 | S7 Manoeuvre nodes | `src/scenes/map/**`, `src/render/map/**`, `src/ui/map/**`, `src/ui/hud/**`, `src/core/world.ts` (+ its test), `src/core/flight/control.ts`, `src/core/flight/rails.ts` (+ tests), `src/core/orbit/**` |
 | S8 Star system | `src/data/system.ts`, `src/core/bodies/**`, `src/render/flight/planet.ts`, `sky.ts`, `arc.ts`, `strip.ts` (+ tests), `src/app/fixtures/**`, `docs/DELTAV.md` |
 | S9 Landing, parts, builder | `src/core/flight/contact.ts`, `aero.ts`, `propulsion.ts`, `integrate.ts`, `constants.ts`, `testHelpers.ts` (+ tests), `src/core/vessel/**`, `src/data/parts/**`, `src/data/starterRocket*`, `src/scenes/builder/**`, `src/ui/builder/**`, `src/render/parts.ts` |
-| S10 Sound and juice | `src/scenes/flight/**`, `src/render/flight/vessels.ts`, `src/render/camera.ts` (+ tests), new `src/render/fx/**`, new `src/audio/**` |
-| S11 Tracking and persistence | `src/app/**` except `src/app/fixtures/**`, `src/core/save/**`, `src/input/**`, `tests/**`, new `src/scenes/tracking/**`, `src/ui/tracking/**`, `src/render/tracking/**` |
+| S10 Sound and juice | `src/render/fx/**`, `src/audio/**`, `src/render/flight/vessels.ts`, `src/render/camera.ts` (+ tests) |
+| S11 Tracking and persistence | `src/app/**` except `src/app/fixtures/**`, `src/scenes/flight/**`, `src/core/save/**`, `src/input/**`, `tests/**`, new `src/scenes/tracking/**`, `src/ui/tracking/**`, `src/render/tracking/**` |
+
+Test files follow the code they sit beside, with these specifics:
+`src/core/flight/flight.test.ts` and `src/core/vessel/*.test.ts` are S9's;
+`src/core/world.test.ts`, `world.rails.test.ts`, `world.wave3.test.ts`, `src/ui/hud/*.test.ts`
+and `src/core/orbit/*.test.ts` are S7's (S7: put new control/rails tests in new files, not in
+`flight.test.ts`); `tests/**` and `src/app/*.test.ts` are S11's.
+
+**If your change makes a test fail that you do not own:** first make sure your change is
+right. If the test encodes old behaviour you changed on purpose, make the smallest possible
+edit to that test (nothing else in the file), and list it in your report with the reason.
+Never weaken `tests/padToOrbit.test.ts`.
+
+**The flight scene has a plug-in seam.** `src/scenes/flight/index.tsx` (S11's) already creates
+`createFlightFx(ctx)` from `src/render/fx` and `createFlightAudio(ctx)` from `src/audio` (both
+S10's), adds the effect containers, forwards sim events, calls `frame(...)` each frame, applies
+`fx.shake` to the scene layer, and the Esc menu mounts `FlightSettings` from
+`src/audio/FlightSettings.tsx`. S10 fills in those modules and never edits the scene; S11 keeps
+those calls intact when it changes the scene.
 
 Frozen for everyone: `src/core/types.ts` (one exception: S9 may add fields inside the marked
 "S9 region"), `package.json`, the lockfile, config files, `CLAUDE.md`, `docs/**` (S8 may add
@@ -31,8 +49,10 @@ behind a fallback so your part still functions without it.
 - `ManeuverNode { id, ut, prograde, radial }` and `VesselState.nodes?` (absent = none).
 - `World.setManeuverNodes(vesselId, nodes)`: implemented (stores them sorted by `ut`). The only
   way UI changes nodes.
-- `World.switchVessel(vesselId): boolean`: implemented (refused while the current active
-  vessel is in `flight`; resets warp to 1x).
+- `World.switchVessel(vesselId): boolean`: implemented. Free when the active vessel is landed
+  or on rails; while it is in `flight` only a vessel in the same SOI within 2 km
+  (`SWITCH_RANGE`) can be reached, and the one left behind has its throttle cut. Resets warp.
+  Tests for both new methods: `src/core/world.wave3.test.ts`.
 - `PartState.deploy?` (0..1 for parachutes/legs; absent = fully deployed when active) and
   `PartState.burning?` (engine produced thrust this step; absent = unknown). S9 sets them; S10
   reads them with a fallback when absent.

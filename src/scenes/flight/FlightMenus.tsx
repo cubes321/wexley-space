@@ -1,5 +1,6 @@
 import type { Signal } from '@preact/signals';
 import type { Memo } from '../../app/flightRecord';
+import { FlightSettings } from '../../audio/FlightSettings';
 import { APP_CSS, Buttons, MemoBody, Panel, type MenuItem } from '../../app/ui';
 
 /**
@@ -54,6 +55,7 @@ export function FlightMenus({ model, actions }: { model: FlightMenuModel; action
             <p class="wxa-dim">There is nothing here to fly. The board suggests building something.</p>
           )}
           <Buttons items={items} />
+          <FlightSettings />
         </Panel>
       </div>
     );

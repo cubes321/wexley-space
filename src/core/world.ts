@@ -74,6 +74,9 @@ const MAX_WARP_INDEX = WARP_RATES.length - 1;
 /** Most physics time one step may integrate (s): the highest physics-warp tick. */
 const PHYSICS_CAP = WARP_RATES[MAX_PHYSICS_WARP_INDEX] * PHYSICS_DT;
 /** Prefix of `warpChanged.reason` when the player's request was refused (warp index unchanged). */
+/** While the active vessel is in flight, switchVessel only reaches vessels this close (m). */
+export const SWITCH_RANGE = 2000;
+
 export const WARP_REFUSED_PREFIX = 'refused: ';
 
 /** Highest warp index the altitude allows (rails warp only above the rails floor). */
@@ -390,8 +393,17 @@ class FlightWorld implements World {
     const s = this.state;
     if (vesselId === s.activeVesselId) return true;
     if (!s.vessels.some((v) => v.id === vesselId)) return false;
+    const target = s.vessels.find((v) => v.id === vesselId)!;
     const current = this.active();
-    if (current && current.situation === 'flight') return false;
+    if (current && current.situation === 'flight') {
+      // Mid-flight you may only hop to something close by (a dropped stage), which the world
+      // keeps simulating; the vessel left behind has its engines cut.
+      const near =
+        target.parentBodyId === current.parentBodyId &&
+        Math.hypot(target.pos.x - current.pos.x, target.pos.y - current.pos.y) <= SWITCH_RANGE;
+      if (!near) return false;
+      current.throttle = 0;
+    }
     s.activeVesselId = vesselId;
     s.warpIndex = 0;
     return true;

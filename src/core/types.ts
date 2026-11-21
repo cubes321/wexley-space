@@ -440,8 +440,10 @@ export interface World {
    */
   setManeuverNodes(vesselId: VesselId, nodes: ManeuverNode[]): void;
   /**
-   * Make another vessel the active one. Refused (returns false) unless the target exists and
-   * the current active vessel, if any, is landed or on rails. Resets warp to 1x. (Wave 3, S11)
+   * Make another vessel the active one. Refused (returns false) if the target does not exist,
+   * or if the current active vessel is in `flight` and the target is not in the same sphere of
+   * influence within 2 km (in that case the vessel left behind has its throttle cut).
+   * Resets warp to 1x. (Wave 3, S11)
    */
   switchVessel(vesselId: VesselId): boolean;
 }

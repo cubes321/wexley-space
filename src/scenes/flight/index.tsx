@@ -13,6 +13,8 @@ import { VesselRenderer } from '../../render/flight/vessels';
 import { eventMessage } from '../../ui/hud/events';
 import { Hud, type HudEvent, type HudModel } from '../../ui/hud/Hud';
 import { activeVessel, computeHud, type DialData, dialData, type HudData } from '../../ui/hud/hudData';
+import { createFlightAudio, type FlightAudio } from '../../audio';
+import { createFlightFx, type FlightFx, type FlightFrame } from '../../render/fx';
 import { FlightMenus, type FlightMenuActions, type FlightMenuModel } from './FlightMenus';
 
 /**
@@ -56,6 +58,8 @@ export function createScene(): Scene {
     dial: signal<DialData | null>(null),
     event: signal<HudEvent | null>(null),
   };
+  let fx: FlightFx;
+  let audio: FlightAudio;
   let hudClock = Infinity;
   let eventSeq = 0;
   let followed = '';
@@ -152,7 +156,10 @@ export function createScene(): Scene {
       sky = new SkyRenderer(ctx.system);
       planet = new PlanetRenderer(ctx.system);
       vessels = new VesselRenderer(ctx.catalogue);
-      mount.layer.addChild(sky.container, planet.container, vessels.container);
+      // Effects and audio are plug-ins owned by S10 (src/render/fx, src/audio); the scene hosts them.
+      fx = createFlightFx(ctx);
+      audio = createFlightAudio(ctx);
+      mount.layer.addChild(sky.container, planet.container, fx.behind, vessels.container, fx.front);
       render(
         <>
           <Hud model={model} />
@@ -173,6 +180,8 @@ export function createScene(): Scene {
       offs.push(ctx.input.on('toggleMap', () => ctx.scenes.goTo('map')));
       offs.push(
         ctx.onSimEvent((e) => {
+          fx.onEvent(e);
+          audio.onEvent(e);
           const text = message(e);
           if (text) say(text);
           hudClock = Infinity; // refresh the HUD on the next frame
@@ -197,6 +206,16 @@ export function createScene(): Scene {
       const state = ctx.world.state;
       const v = activeVessel(state);
       const body = v ? ctx.system.bodies[v.parentBodyId] : undefined;
+      const fxFrame: FlightFrame = {
+        camera,
+        state,
+        vessel: v && body ? v : null,
+        body: v && body ? body : null,
+        realDt,
+        paused: ctx.paused,
+        width,
+        height,
+      };
 
       if (!v || !body) {
         if (!menus.ended.value) {
@@ -207,6 +226,9 @@ export function createScene(): Scene {
           menus.ended.value = { memo: lost ? ctx.session.lossMemo('lost') : null };
           setMenu(false);
         }
+        fx.frame(fxFrame);
+        audio.frame(fxFrame);
+        mount.layer.position.set(0, 0);
         sky.draw(width, height, 0, 0, 0);
         planet.container.visible = false;
         vessels.container.visible = false;
@@ -232,6 +254,9 @@ export function createScene(): Scene {
       sky.draw(width, height, body.atmosphere?.colour ?? 0, brightness, rot);
       planet.draw(camera, body, state.ut, ctx.system.launchSite, 1 - brightness);
       vessels.draw(camera, state.vessels, state.activeVesselId, body, realDt);
+      fx.frame(fxFrame);
+      audio.frame(fxFrame);
+      mount.layer.position.set(fx.shake.x, fx.shake.y);
 
       model.dial.value = dialData(v, body, rot);
       hudClock += realDt;
@@ -254,6 +279,8 @@ export function createScene(): Scene {
       offs.length = 0;
       render(null, mount.ui);
       vessels.destroy();
+      fx.dispose();
+      audio.dispose();
     },
   };
 }
