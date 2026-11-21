@@ -6,7 +6,7 @@ import { vesselBounds, vesselMassProps } from '../../core/vessel/massProps';
 import { offsetToScreen, pixiRotationFor, type View, viewRadius } from '../camera';
 import { engineLevel } from '../fx/flightSample';
 import { plumeShape } from '../fx/plume';
-import { buildVesselContainer } from '../parts';
+import { buildVesselContainer, vesselDrawKey } from '../parts';
 
 /**
  * Vessels in the current sphere of influence: the active one and any debris in view.
@@ -115,7 +115,7 @@ export class VesselRenderer {
   }
 
   private entryFor(v: VesselState): Entry {
-    const key = v.parts.map((p) => p.id).join(',');
+    const key = vesselDrawKey(v.parts, this.catalogue);
     const existing = this.entries.get(v.id);
     if (existing && existing.key === key) return existing;
     existing?.outer.destroy({ children: true });

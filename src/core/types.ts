@@ -297,7 +297,9 @@ export type SasMode = 'off' | 'hold' | 'prograde' | 'retrograde' | 'node';
 
 /**
  * A planned burn (Wave 3, S7). Delta-v is given in the orbit frame at time `ut`:
- * `prograde` along the velocity, `radial` along the outward radial direction (m/s).
+ * `prograde` along the velocity; `radial` perpendicular to the velocity, on the side pointing
+ * away from the body (m/s). The two are independent: changing one never changes the other.
+ * (Identical to the outward radial direction on a circular orbit.)
  */
 export interface ManeuverNode {
   id: string;

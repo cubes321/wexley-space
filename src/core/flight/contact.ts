@@ -265,7 +265,14 @@ export function resolveTerrainContact(
   events: SimEvent[],
 ): ContactResult {
   const body = system.bodies[v.parentBodyId];
-  if (!body?.terrain) return 'none';
+  if (!body) return 'none';
+  if (!body.terrain) {
+    // No solid surface (gas giant cloud tops, the star): reaching the datum radius is the end.
+    if (altitudeAt(body, v.pos) > 0) return 'none';
+    const speed = Math.hypot(v.vel.x, v.vel.y);
+    events.push({ type: 'crashed', ut, vesselId: v.id, bodyId: body.id, speed });
+    return 'crashed';
+  }
   let mp = vesselMassProps(v.parts, catalogue);
   if (altitudeAt(body, v.pos) - boundingRadius(v, mp, catalogue) > body.terrain.maxHeight + CONTACT_SKIP_MARGIN) {
     return 'none';

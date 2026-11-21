@@ -110,7 +110,8 @@ export class SkyRenderer {
    */
   draw(width: number, height: number, atmosphereColour: number, brightness: number, screenRotation: number): void {
     const colour = mixColour(SPACE_COLOUR, atmosphereColour, brightness);
-    this.bg.clear().rect(0, 0, width, height).fill(colour);
+    // Overdrawn by a margin: the whole scene layer is offset by camera shake.
+    this.bg.clear().rect(-64, -64, width + 128, height + 128).fill(colour);
 
     // A brighter band towards the bottom of the screen, where the horizon usually is.
     this.haze.clear();

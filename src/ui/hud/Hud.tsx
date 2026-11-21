@@ -40,7 +40,7 @@ export function Hud({ model }: { model: HudModel }) {
       <Instruments model={model} />
       <div class="wx-keys wx-panel">
         <b>W/S</b> throttle · <b>Z/X</b> full/cut · <b>A/D</b> rotate · <b>Space</b> stage · <b>T</b> SAS ·{' '}
-        <b>, .</b> warp · <b>M</b> map · wheel zoom · <b>Esc</b> menu · <b>F5</b>/<b>F9</b> quicksave/load
+        <b>, .</b> warp · <b>M</b> map · wheel zoom · <b>[ ]</b> switch vessel · <b>Esc</b> menu · <b>F5</b>/<b>F9</b> quicksave/load
       </div>
     </div>
   );
