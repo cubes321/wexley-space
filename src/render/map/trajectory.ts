@@ -45,7 +45,8 @@ export interface PatchLayout {
   t1: number;
 }
 
-export type MarkerKind = 'ap' | 'pe' | 'soiEnter' | 'soiExit' | 'impact' | 'atmosphere';
+/** 'closest': closest approach to a target body (S7); its `nextBodyId` is the target. */
+export type MarkerKind = 'ap' | 'pe' | 'soiEnter' | 'soiExit' | 'impact' | 'atmosphere' | 'closest';
 
 export interface MapMarker {
   kind: MarkerKind;
@@ -63,6 +64,8 @@ export interface MapMarker {
   altitude: number;
   /** Orbital speed there (m/s), relative to the patch body. */
   speed: number;
+  /** For 'closest': where the target body is then, in the camera frame body's frame (m). */
+  targetPos?: Vec2;
 }
 
 export interface TrajectoryLayout {
@@ -95,12 +98,17 @@ export function drawEnd(system: StarSystem, patch: TrajectoryPatch, t0: number):
 /**
  * Lay out a predicted trajectory for drawing in `frameBodyId`'s frame at time `now`.
  * Patches that are already over (a stale prediction) are skipped.
+ *
+ * `start` places the first patch somewhere other than its body's current position: a trajectory
+ * after a manoeuvre node continues the patch the node sits on, which may itself be drawn around
+ * a ghost (S7).
  */
 export function layoutTrajectory(
   system: StarSystem,
   patches: TrajectoryPatch[],
   now: number,
   frameBodyId: BodyId,
+  start?: { centre: Vec2; ghost: boolean },
 ): TrajectoryLayout {
   const out: PatchLayout[] = [];
   const markers: MapMarker[] = [];
@@ -112,7 +120,10 @@ export function layoutTrajectory(
     if (!body) return;
     let centre: Vec2;
     let ghost = false;
-    if (prevEnd === 'soiEnter' && prevCentre) {
+    if (index === 0 && start) {
+      centre = start.centre;
+      ghost = start.ghost;
+    } else if (prevEnd === 'soiEnter' && prevCentre) {
       const rel = bodyStateAt(system, patch.bodyId, patch.startUt).pos;
       centre = { x: prevCentre.x + rel.x, y: prevCentre.y + rel.y };
       ghost = true;

@@ -249,3 +249,43 @@ export function circleRuns(cx: number, cy: number, radius: number, r: Rect, tole
   });
   return clipPolyline(pts, r);
 }
+
+/**
+ * Cut polyline runs into dashes: `dash` px drawn, `gap` px skipped, the pattern carrying on
+ * along each run (and restarting at each run). Pixi has no dashed stroke.
+ */
+export function dashRuns(runs: Vec2[][], dash: number, gap: number): Vec2[][] {
+  const out: Vec2[][] = [];
+  const period = dash + gap;
+  if (!(dash > 0) || !(gap >= 0)) return runs;
+  for (const run of runs) {
+    let phase = 0; // distance into the current period
+    let cur: Vec2[] | null = [run[0]];
+    for (let i = 1; i < run.length; i++) {
+      const a = run[i - 1];
+      const b = run[i];
+      const seg = Math.hypot(b.x - a.x, b.y - a.y);
+      let done = 0;
+      while (done < seg) {
+        const drawing = phase < dash;
+        const room = (drawing ? dash : period) - phase;
+        const step = Math.min(room, seg - done);
+        done += step;
+        phase += step;
+        const t = done / seg;
+        const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        if (drawing) cur!.push(p);
+        if (phase >= period - 1e-9) {
+          phase = 0;
+          cur = [p];
+        } else if (drawing && phase >= dash - 1e-9) {
+          if (cur!.length > 1) out.push(cur!);
+          cur = null;
+        }
+        if (cur === null && phase < dash) cur = [p];
+      }
+    }
+    if (cur && cur.length > 1) out.push(cur);
+  }
+  return out;
+}

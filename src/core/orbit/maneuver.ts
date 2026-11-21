@@ -252,8 +252,10 @@ export function predictWithNodes(
   ut: number,
   nodes: readonly ManeuverNode[],
   maxPatches: number,
+  /** The no-burn prediction from this same state, if already known (saves predicting it again). */
+  known?: TrajectoryPatch[],
 ): PlannedTrajectory {
-  const current = predictPatches(system, bodyId, sv, ut, maxPatches);
+  const current = known ?? predictPatches(system, bodyId, sv, ut, maxPatches);
   const sorted = [...nodes].sort((a, b) => a.ut - b.ut);
   const after: NodeTrajectory[] = [];
   const unreachable: string[] = [];
