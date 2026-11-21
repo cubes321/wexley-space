@@ -163,3 +163,47 @@ describe('orientation follow', () => {
     }
   });
 });
+
+describe('horizon after a landing far downrange (Wave 3 check)', () => {
+  // Seen once at the Milestone 1 playthrough: the ground looked tilted after landing ~250 km
+  // downrange. These pin down that the camera itself always comes back level when zoomed in.
+  const at = (theta: number, h = 100) => ({ x: (R + h) * Math.cos(theta), y: (R + h) * Math.sin(theta) });
+  const dt = 1 / 60;
+
+  it('is level after a long zoomed-out flight and a zoom back in', () => {
+    const cam = new Camera();
+    cam.reset(at(Math.PI / 2), 20);
+    // Zoomed right out (orientation frozen) while the vessel travels 250 km downrange.
+    const theta1 = Math.PI / 2 + 250_000 / R;
+    for (let k = 0; k <= 600; k++) {
+      cam.setZoom(1e-6);
+      cam.update(at(Math.PI / 2 + ((theta1 - Math.PI / 2) * k) / 600, 50_000 * (1 - k / 600)), R, 1280, 900, 0, dt);
+    }
+    expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeGreaterThan(0.01); // tilted while zoomed out, by design
+    cam.setZoom(10);
+    for (let k = 0; k < 60; k++) cam.update(at(theta1), R, 1280, 900, 0, dt);
+    expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeLessThan(1e-3);
+  });
+
+  it('stays level when the world jumps far between frames while zoomed in', () => {
+    const cam = new Camera();
+    cam.reset(at(Math.PI / 2), 20);
+    // e.g. many world steps with no frames drawn (console stepping, a hidden tab).
+    const theta1 = Math.PI / 2 + 250_000 / R;
+    cam.update(at(theta1), R, 1280, 900, 0, dt);
+    expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeLessThan(1e-9);
+  });
+
+  it('converges only with frame time: tiny realDt leaves a residual tilt (why console-driven frames can show one)', () => {
+    const cam = new Camera();
+    cam.reset(at(Math.PI / 2), 20);
+    cam.setZoom(1e-6);
+    const theta1 = Math.PI / 2 + 0.3;
+    for (let k = 0; k <= 100; k++) cam.update(at(Math.PI / 2 + (0.3 * k) / 100, 400_000), R, 1280, 900, 0, dt);
+    cam.setZoom(10);
+    for (let k = 0; k < 10; k++) cam.update(at(theta1), R, 1280, 900, 0, 1e-4);
+    expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeGreaterThan(1e-3);
+    for (let k = 0; k < 60; k++) cam.update(at(theta1), R, 1280, 900, 0, dt);
+    expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeLessThan(1e-3);
+  });
+});

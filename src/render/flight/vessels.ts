@@ -1,9 +1,11 @@
 import { Container, Graphics } from 'pixi.js';
 import { airPressure } from '../../core/bodies/atmosphere';
 import { altitudeAt, surfaceVelocityAt } from '../../core/bodies/surface';
-import type { BodyDef, PartCatalogue, PartState, VesselState } from '../../core/types';
-import { fuelSourceIds, vesselBounds, vesselMassProps } from '../../core/vessel/massProps';
+import type { BodyDef, PartCatalogue, VesselState } from '../../core/types';
+import { vesselBounds, vesselMassProps } from '../../core/vessel/massProps';
 import { offsetToScreen, pixiRotationFor, type View, viewRadius } from '../camera';
+import { engineLevel } from '../fx/flightSample';
+import { plumeShape } from '../fx/plume';
 import { buildVesselContainer } from '../parts';
 
 /**
@@ -14,7 +16,9 @@ import { buildVesselContainer } from '../parts';
  * picture is built once per part list (buildVesselContainer with origin (0,0)) and the body
  * container's offset is set from the CURRENT centre of mass every frame, because the centre
  * of mass moves as propellant burns. Plumes (behind the parts) and parachute canopies (in front)
- * are redrawn every frame.
+ * are redrawn every frame. Plumes follow `PartState.burning` when the sim sets it (else the
+ * Wave 1 inference); their shape (`../fx/plume.ts`) runs from a tight plume with shock diamonds at
+ * sea level to a broad faint bell in vacuum.
  *
  * When a vessel is only a few pixels tall it is also marked with a small diamond.
  */
@@ -33,6 +37,8 @@ interface Entry {
 const FLAME_OUTER = 0xf28c28;
 const FLAME_MID = 0xffc15a;
 const FLAME_CORE = 0xfff4d6;
+const FLAME_SOLID = 0xffb347;
+const FLAME_BLOOM = 0xffd9a0;
 const FABRIC = 0xf2f0ea;
 const ORANGE = 0xf28c28;
 const LINE = 0x3a3f4b;
@@ -44,6 +50,7 @@ export class VesselRenderer {
   /** Parachute inflation (0..1) per `vesselId:partId`. */
   private chuteOpen = new Map<string, number>();
   private time = 0;
+  private shape = plumeShape(1, 1, 0, 1, false);
 
   constructor(private catalogue: PartCatalogue) {
     this.container.addChild(this.markers);
@@ -134,35 +141,61 @@ export class VesselRenderer {
 
   private drawPlumes(g: Graphics, v: VesselState, pressureAtm: number): void {
     g.clear();
-    const byId = new Map(v.parts.map((p) => [p.id, p]));
-    const vac = 1 - Math.min(Math.max(pressureAtm, 0), 1);
     for (const p of v.parts) {
       const def = this.catalogue[p.defId];
       const spec = def?.engine;
-      if (!spec || !p.active) continue;
-      const level = spec.throttleable ? v.throttle : 1;
+      if (!spec) continue;
+      // Uses PartState.burning when the sim sets it, else infers it (flightSample.engineLevel).
+      const level = engineLevel(v, p, this.catalogue);
       if (level <= 0.001) continue;
-      if (!hasFuel(v.parts, byId, this.catalogue, p, spec.propellant)) continue;
+      const solid = spec.propellant === 'solid';
 
       const exitY = p.pos.y - def.size.h / 2; // local, y up
       const nozzle = def.size.w * 0.8;
-      const flicker = 1 + 0.06 * Math.sin(this.time * 47 + p.pos.y * 3) + 0.04 * Math.sin(this.time * 83);
-      const length = def.size.h * (1.0 + 3.2 * level) * (1 + 1.4 * vac) * flicker;
-      const spread = nozzle * (0.35 + 2.2 * vac) * (0.7 + 0.3 * level);
+      const shape = plumeShape(nozzle, def.size.h, level, pressureAtm, solid, this.shape);
+      const flicker = 1 + 0.06 * Math.sin(this.time * 47 + p.pos.y * 3) + 0.04 * Math.sin(this.time * 83 + p.pos.x);
+      const length = shape.length * flicker;
+      const spread = shape.spread;
       // Pixi y = -local y. The plume runs down from the nozzle exit (towards local -y).
+      const x0 = p.pos.x;
       const y0 = -exitY;
       const layer = (wScale: number, lScale: number, colour: number, alpha: number) => {
         const n = (nozzle * wScale) / 2;
         const e = (spread * wScale) / 2;
         const L = length * lScale;
         g.poly(
-          [p.pos.x - n, y0, p.pos.x + n, y0, p.pos.x + e, y0 + L * 0.55, p.pos.x + e * 0.4, y0 + L * 0.85, p.pos.x, y0 + L, p.pos.x - e * 0.4, y0 + L * 0.85, p.pos.x - e, y0 + L * 0.55],
+          [x0 - n, y0, x0 + n, y0, x0 + e, y0 + L * 0.55, x0 + e * 0.4, y0 + L * 0.85, x0, y0 + L, x0 - e * 0.4, y0 + L * 0.85, x0 - e, y0 + L * 0.55],
           true,
         ).fill({ color: colour, alpha });
       };
-      layer(1.0, 1.0, FLAME_OUTER, 0.55 + 0.25 * (1 - vac));
+      // Vacuum: a broad, faint bell around everything.
+      if (shape.bloomAlpha > 0.01) {
+        const n = nozzle / 2;
+        const e = spread * 0.85;
+        const L = length * 1.15;
+        g.poly([x0 - n, y0, x0 + n, y0, x0 + e, y0 + L * 0.6, x0 + e * 0.55, y0 + L, x0 - e * 0.55, y0 + L, x0 - e, y0 + L * 0.6], true).fill({
+          color: FLAME_BLOOM,
+          alpha: shape.bloomAlpha,
+        });
+      }
+      layer(1.0, 1.0, solid ? FLAME_SOLID : FLAME_OUTER, shape.outerAlpha);
       layer(0.72, 0.72, FLAME_MID, 0.85);
       layer(0.42, 0.45, FLAME_CORE, 0.95);
+      // Shock diamonds: bright pinches along the core in thick air.
+      if (shape.diamonds > 0) {
+        const w0 = nozzle * 0.34;
+        for (let k = 0; k < shape.diamonds; k++) {
+          const cy = y0 + shape.diamondSpacing * (k + 0.85) * flicker;
+          if (cy > y0 + length * 0.9) break;
+          const fade = 1 - k / (shape.diamonds + 1);
+          const hw = w0 * (0.55 + 0.45 * fade);
+          const hl = shape.diamondSpacing * 0.32;
+          g.poly([x0, cy - hl, x0 + hw, cy, x0, cy + hl, x0 - hw, cy], true).fill({
+            color: FLAME_CORE,
+            alpha: shape.diamondAlpha * fade,
+          });
+        }
+      }
     }
   }
 
@@ -172,8 +205,11 @@ export class VesselRenderer {
       const def = this.catalogue[p.defId];
       if (!def?.parachute || !p.active) continue;
       const key = `${v.id}:${p.id}`;
-      const open = Math.min(1, (this.chuteOpen.get(key) ?? 0) + realDt / 1.6);
-      this.chuteOpen.set(key, open);
+      // The sim's deployment fraction when it sets one (S9), else a 1.6 s inflation from activation.
+      const timed = Math.min(1, (this.chuteOpen.get(key) ?? 0) + realDt / 1.6);
+      this.chuteOpen.set(key, timed);
+      const open = p.deploy !== undefined ? Math.min(1, Math.max(0, p.deploy)) : timed;
+      if (open <= 0) continue; // armed, not yet out
 
       // Canopy streams away from the air-relative velocity; with no airflow it sits on the nose.
       const surf = surfaceVelocityAt(body, v.pos);
@@ -237,17 +273,4 @@ export class VesselRenderer {
       g.poly(outline, false).stroke({ width: Math.max(0.05, W * 0.008), color: 0x15181f });
     }
   }
-}
-
-function hasFuel(
-  parts: readonly PartState[],
-  byId: Map<string, PartState>,
-  catalogue: PartCatalogue,
-  engine: PartState,
-  propellant: 'liquid' | 'solid',
-): boolean {
-  for (const id of fuelSourceIds(parts, catalogue, engine.id)) {
-    if ((byId.get(id)?.resources[propellant] ?? 0) > 0) return true;
-  }
-  return false;
 }
