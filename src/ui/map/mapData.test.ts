@@ -99,6 +99,9 @@ describe('computeMapInfo', () => {
     const info = computeMapInfo({ ut: 5, vessels: [], activeVesselId: null, warpIndex: 4, nextVesselSeq: 1 }, sys, null);
     expect(info.vesselName).toBeNull();
     expect(info.warpRate).toBe(10);
+    // The warp buttons (Wave 4, S13 item 14) read the index and its limit.
+    expect(info.warpIndex).toBe(4);
+    expect(info.maxWarpIndex).toBe(10);
   });
 });
 
