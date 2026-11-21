@@ -85,7 +85,8 @@ import {
  *    burn's end with the engines quiet is dropped as missed.
  *  - Warp: any warp above 1x eases down ahead of, and stops exactly at, NODE_WARP_LEAD seconds
  *    before the active vessel's first node's burn start (half the estimated burn time before the
- *    node), dropping to 1x. The step ends there.
+ *    node), dropping to 1x; the step ends there. Warp asked for again after that stops once more
+ *    exactly at the burn start. From the burn start on, warp is the player's business.
  *
  * Everything lives in `state` (plain JSON data): nothing derived is cached on the world, so a
  * state can be saved, loaded or swapped out between steps and give the same results.
@@ -102,6 +103,8 @@ const SAS_CYCLE: SasMode[] = ['off', 'hold', 'prograde', 'retrograde'];
 const SAS_CYCLE_WITH_NODE: SasMode[] = [...SAS_CYCLE, 'node'];
 /** warpChanged reason when warp stops ahead of a node's burn. */
 export const NODE_WARP_REASON = `manoeuvre node: burn starts in ${NODE_WARP_LEAD} s`;
+/** warpChanged reason when warp (re-requested after the first stop) reaches the burn start itself. */
+export const NODE_BURN_REASON = 'manoeuvre node: start the burn';
 const RAILS_WARP_MIN = MAX_PHYSICS_WARP_INDEX + 1;
 const MAX_WARP_INDEX = WARP_RATES.length - 1;
 /** Most physics time one step may integrate (s): the highest physics-warp tick. */
@@ -166,8 +169,8 @@ class FlightWorld implements World {
     this.updateNodeAttitudes();
     if (active) this.applyControls(active, input, rotate, dt, events);
     this.requestWarp(input.warpStep, events);
-    const nodeStop = this.nodeWarpStop();
-    this.limitWarp(events, nodeStop);
+    const nodeStops = this.nodeWarpStops();
+    this.limitWarp(events, nodeStops.find((t) => t > s.ut) ?? null);
 
     let physicsTime = 0;
     let eventsHandled = 0;
@@ -179,9 +182,11 @@ class FlightWorld implements World {
 
       let hit = eventsHandled < MAX_EVENTS_PER_STEP ? this.earliestRailsEvent(s.ut, t1) : null;
       if (hit) t1 = hit.ev.ut;
-      // Never warp past the point ahead of a node's burn: stop there at 1x.
+      // Never warp past the point ahead of a node's burn, nor the burn start: stop there at 1x.
+      const stopIndex = nodeStops.findIndex((t) => t > s.ut);
+      const nodeStop = stopIndex >= 0 ? nodeStops[stopIndex] : null;
       const nodeHit =
-        nodeStop !== null && s.warpIndex > 0 && nodeStop > s.ut && nodeStop <= t1 && (!hit || nodeStop < hit.ev.ut);
+        nodeStop !== null && s.warpIndex > 0 && nodeStop <= t1 && (!hit || nodeStop < hit.ev.ut);
       if (nodeHit) {
         t1 = nodeStop;
         hit = null;
@@ -198,7 +203,7 @@ class FlightWorld implements World {
         stop = this.handleRailsEvent(hit.vessel, hit.ev, events);
       }
       if (nodeHit) {
-        this.setWarp(0, NODE_WARP_REASON, events);
+        this.setWarp(0, stopIndex === 0 ? NODE_WARP_REASON : NODE_BURN_REASON, events);
         stop = true;
       }
       this.afterSegment(rotate, events);
@@ -351,12 +356,17 @@ class FlightWorld implements World {
 
   // --- Manoeuvre nodes ------------------------------------------------------------------------------
 
-  /** When warp must stop for the active vessel's first node (NODE_WARP_LEAD before its burn start), or null. */
-  private nodeWarpStop(): number | null {
+  /**
+   * Where warp must stop for the active vessel's first node: NODE_WARP_LEAD before its burn
+   * start, and the burn start itself (in case the player warps again after the first stop or
+   * plans the node inside that window). Empty without a node.
+   */
+  private nodeWarpStops(): number[] {
     const v = this.active();
     const node = v?.nodes?.[0];
-    if (!v || !node) return null;
-    return nodeTiming(node, vesselPropulsion(v, this.catalogue)).burnStartUt - NODE_WARP_LEAD;
+    if (!v || !node) return [];
+    const start = nodeTiming(node, vesselPropulsion(v, this.catalogue)).burnStartUt;
+    return [start - NODE_WARP_LEAD, start];
   }
 
   /** SAS 'node': aim every such vessel at its first node (kept as `sasTarget`, see control.ts). */

@@ -5,7 +5,7 @@ import { STARTER_ROCKET } from '../data/starterRocket';
 import { HALDEN_SYSTEM } from '../data/system';
 import type { ControlInput, ManeuverNode, SimEvent, VesselState, World } from './types';
 import { MAX_PHYSICS_WARP_INDEX, NEUTRAL_INPUT, PHYSICS_DT, WARP_RATES } from './types';
-import { createWorld, NODE_WARP_REASON, WARP_REFUSED_PREFIX } from './world';
+import { createWorld, NODE_BURN_REASON, NODE_WARP_REASON, WARP_REFUSED_PREFIX } from './world';
 import { nodeAttitude } from './flight/control';
 import {
   apoapsisRadius,
@@ -185,9 +185,33 @@ describe('time warp and nodes', () => {
     expect(last).toMatchObject({ type: 'warpChanged', warpIndex: 0, reason: NODE_WARP_REASON });
     expect(NODE_WARP_REASON.startsWith(WARP_REFUSED_PREFIX)).toBe(false);
     expect(warps.some((e) => e.type === 'warpChanged' && e.reason === 'manoeuvre node ahead')).toBe(true);
-    // Once there, the player may warp on (past the stop) if they choose.
+    // Warping again from there stops once more, exactly at the burn start.
+    const burnStart = stop + NODE_WARP_LEAD;
+    const again: SimEvent[] = [];
+    for (let i = 0; i < 10_000 && w.state.ut < burnStart; i++) {
+      again.push(...tick(w, input({ warpStep: i < 6 ? 1 : 0 })));
+      if (w.state.warpIndex > 0) expect(w.state.ut).toBeLessThanOrEqual(burnStart + 1e-9);
+    }
+    const drop = again.filter((e) => e.type === 'warpChanged' && e.warpIndex === 0).pop()!;
+    expect(drop).toMatchObject({ reason: NODE_BURN_REASON });
+    expect(drop.ut).toBeCloseTo(burnStart, 6);
+    // From the burn start on, warp is the player's choice.
+    const ut = w.state.ut;
     tick(w, input({ warpStep: 1 }));
     expect(w.state.warpIndex).toBe(1);
+    expect(w.state.ut).toBeGreaterThan(ut);
+  });
+
+  it('a node planned inside the lead window still stops warp at its burn start', () => {
+    const w = orbitWorld();
+    for (let i = 0; i < 6; i++) tick(w, input({ warpStep: 1 }));
+    expect(w.state.warpIndex).toBeGreaterThan(MAX_PHYSICS_WARP_INDEX);
+    w.setManeuverNodes(activeOf(w).id, [node(w.state.ut + 6, 50)]);
+    const burnStart = stopUt(w) + NODE_WARP_LEAD;
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 1000 && w.state.warpIndex > 0; i++) events.push(...tick(w));
+    expect(w.state.ut).toBeCloseTo(burnStart, 6);
+    expect(events.filter((e) => e.type === 'warpChanged').pop()).toMatchObject({ warpIndex: 0, reason: NODE_BURN_REASON });
   });
 
   it('stops for the node at physics warp too', () => {
