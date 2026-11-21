@@ -384,6 +384,12 @@ export interface VesselState {
    * gone. Absent = false. (Wave 4, S13)
    */
   leftInFlight?: boolean;
+  /**
+   * Ground-relative speed (m/s) of the first contact of the touchdown in progress, kept by the
+   * contact code while the vessel rocks or slides before settling and reported as the `landed`
+   * event's speed. Absent while clear of the ground. (Wave 4, S13)
+   */
+  touchdownSpeed?: number;
 }
 
 export interface WorldState {

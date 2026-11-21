@@ -66,6 +66,12 @@ export const GROUND_FRICTION = 0.8;
 export const CONTACT_ITERATIONS = 12;
 /** Extra margin (m) above the highest terrain before contact checks are skipped. */
 export const CONTACT_SKIP_MARGIN = 50;
+/**
+ * A touchdown is over (the remembered first-contact speed is forgotten) once no contact point
+ * is within this many metres of the terrain: rocking and sliding never lift a vessel this far;
+ * a hop or a take-off does. (Wave 4, S13)
+ */
+export const TOUCHDOWN_RESET_HEIGHT = 3;
 
 // --- Rails, time warp and debris (S5) ------------------------------------------------------------
 

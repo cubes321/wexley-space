@@ -22,6 +22,7 @@ import {
   SLOPE_BASELINE,
   SUPPORT_MARGIN,
   SUPPORT_SLOP,
+  TOUCHDOWN_RESET_HEIGHT,
 } from './constants';
 
 /**
@@ -147,6 +148,7 @@ export function tiltFromVertical(v: VesselState): number {
 }
 
 function settle(v: VesselState, body: BodyDef, ut: number, speed: number, events: SimEvent[]): void {
+  delete v.touchdownSpeed;
   v.situation = 'landed';
   v.orbit = null;
   v.landedSurfaceAngle = surfaceAngleAt(body, v.pos, ut);
@@ -275,12 +277,20 @@ export function resolveTerrainContact(
   }
   let mp = vesselMassProps(v.parts, catalogue);
   if (altitudeAt(body, v.pos) - boundingRadius(v, mp, catalogue) > body.terrain.maxHeight + CONTACT_SKIP_MARGIN) {
+    delete v.touchdownSpeed;
     return 'none';
   }
 
   let contacts = findContacts(v, mp, body, catalogue, ut);
-  if (contacts.length === 0) return 'none';
-  const impactSpeed = contacts.reduce((m, c) => Math.max(m, c.speed), 0);
+  if (contacts.length === 0) {
+    if (v.touchdownSpeed !== undefined && findContacts(v, mp, body, catalogue, ut, TOUCHDOWN_RESET_HEIGHT).length === 0) {
+      delete v.touchdownSpeed;
+    }
+    return 'none';
+  }
+  // The touchdown speed is the first contact's, not what is left after rocking or sliding.
+  if (v.touchdownSpeed === undefined) v.touchdownSpeed = contacts.reduce((m, c) => Math.max(m, c.speed), 0);
+  const impactSpeed = v.touchdownSpeed;
 
   // 1. Deployed legs take the touchdown first, if they can.
   const feet = contacts.filter((c) => c.foot && c.normalSpeed < 0);
