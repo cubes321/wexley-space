@@ -103,9 +103,9 @@ take it to orbit and back.
 
 ## Controls
 
-`Shift`/`W` throttle up, `Ctrl`/`S` throttle down, `Z` full, `X` cut, `A`/`D` rotate
+`W` throttle up, `S` throttle down, `Z` full, `X` cut, `A`/`D` rotate
 counter-clockwise/clockwise, `T` cycle SAS, `Space` stage, `,` `.` time warp, `M` map, mouse
-wheel zoom, `Esc` back.
+wheel zoom, `Esc` back. Ctrl/Alt combinations are left to the browser.
 
 ## Roadmap
 

@@ -140,6 +140,8 @@ async function boot(): Promise<void> {
     const realDt = ticker.deltaMS / 1000;
     if (currentScene?.simulates && !ctx.paused) {
       dispatch(loop.advance(world, realDt, () => input.sample()));
+    } else {
+      input.drain();
     }
     currentScene?.frame(realDt);
   });

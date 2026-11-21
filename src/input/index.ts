@@ -6,10 +6,13 @@ import type { ControlInput } from '../core/types';
  * Flight controls become a ControlInput via sample(), which the game loop calls once per
  * physics tick. Everything else (map toggle, escape) is delivered as a UI action.
  *
- *   Shift / W   throttle up          Z  full throttle       A  rotate counter-clockwise
- *   Ctrl  / S   throttle down        X  cut throttle        D  rotate clockwise
- *   Space       stage                T  cycle SAS           ,  .   time warp down / up
- *   M           toggle map           Esc  back / menu       wheel  zoom (scenes read it)
+ *   W      throttle up          Z  full throttle       A  rotate counter-clockwise
+ *   S      throttle down        X  cut throttle        D  rotate clockwise
+ *   Space  stage                T  cycle SAS           ,  .   time warp down / up
+ *   M      toggle map           Esc  back / menu       wheel  zoom (scenes read it)
+ *
+ * Ctrl and Alt are deliberately unused: Ctrl+W / Ctrl+T / Ctrl+D belong to the browser.
+ * Keys pressed with Ctrl, Alt or Meta held are ignored.
  */
 
 export type UiAction = 'toggleMap' | 'escape';
@@ -28,7 +31,7 @@ export class InputManager {
 
   constructor(target: Window = window) {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
+      if (isTyping(e) || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === 'Space') e.preventDefault();
       if (!e.repeat) {
         this.edges.add(e.code);
@@ -66,8 +69,8 @@ export class InputManager {
   sample(): ControlInput {
     const held = (...codes: string[]) => codes.some((c) => this.down.has(c));
     const edge = (code: string) => this.edges.has(code);
-    const up = held('ShiftLeft', 'ShiftRight', 'KeyW');
-    const downKey = held('ControlLeft', 'ControlRight', 'KeyS');
+    const up = held('KeyW');
+    const downKey = held('KeyS');
     const input: ControlInput = {
       rotate: (held('KeyA') ? 1 : 0) - (held('KeyD') ? 1 : 0),
       throttleRate: (up ? 1 : 0) - (downKey ? 1 : 0),
@@ -79,6 +82,14 @@ export class InputManager {
     };
     this.edges.clear();
     return input;
+  }
+
+  /**
+   * Forget pending edge-triggered presses. The app calls this every frame in which the world
+   * is not being stepped (builder, paused), so a Space pressed there cannot fire a stage later.
+   */
+  drain(): void {
+    this.edges.clear();
   }
 
   /** Accumulated wheel movement since the last call (positive = scroll down = zoom out). */
@@ -97,7 +108,8 @@ export class InputManager {
   }
 
   private emit(action: UiAction): void {
-    for (const cb of this.listeners.get(action) ?? []) cb();
+    // Copy first: a handler may switch scene, which unsubscribes and subscribes listeners.
+    for (const cb of [...(this.listeners.get(action) ?? [])]) cb();
   }
 
   dispose(): void {

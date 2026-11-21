@@ -20,7 +20,7 @@ npm run build       # typecheck + production build
 npm run check       # all of the above; must pass before you finish
 ```
 
-Run `npm install` first in a fresh worktree.
+Run `npm ci` first in a fresh worktree (the lockfile is frozen; do not use `npm install <pkg>`).
 
 ## Rules
 
@@ -54,6 +54,9 @@ Run `npm install` first in a fresh worktree.
   The centre of mass moves as propellant burns, so do not cache it across frames.
 - **Pixi v8 API**, not v7: `await app.init({...})`, `app.canvas`, `g.rect(...).fill(...)`,
   `g.stroke({ width, color })`, `new Text({ text, style })`.
+- **Scene UI mount.** `mount.ui` covers the screen with `pointer-events: none` so clicks reach
+  the canvas. Give each panel `pointer-events: auto`. In `exit()` call `render(null, mount.ui)`
+  to unmount your Preact tree and unsubscribe every listener you added.
 - **Preact**, not React: `import { render } from 'preact'`, hooks from `preact/hooks`,
   state via `@preact/signals`. JSX files are `.tsx`.
 
@@ -71,6 +74,15 @@ Open a scene directly in a known state:
 
 `window.__wex` in the console: `.state`, `.vessel` (active), `.scene`, `.step(n)`,
 `.loadFixture(name)`, `.goTo(scene)`, `.pause(true|false)`, `.ctx`.
+
+Two traps when checking in the built-in browser:
+
+- **A hidden browser pane barely animates** (requestAnimationFrame is throttled), so real key
+  presses seem to do nothing. Drive it from the console instead: dispatch
+  `new KeyboardEvent('keydown', { code: 'KeyZ' })` on `window`, wait ~60 ms, then force a frame
+  with `__wex.ctx.app.ticker.update(performance.now())`.
+- **If the page seems to run old code** (for example "x is not a function" for something you
+  just added), the dev server is serving a stale module: stop and restart it, then reload.
 
 Dev-server launch configs are in `.claude/launch.json`. Parallel sessions must use their own so
 they do not view each other's code: `wexley-s3` (port 5183), `wexley-s4` (5184), `wexley-s5`
