@@ -244,6 +244,7 @@ export function refreshGenerated(career: CareerState, ut: number): boolean {
 export function acceptContract(career: CareerState, id: string, ut: number): CareerResult {
   const c = findContract(career, id);
   if (!c || c.status !== 'offered') return { ok: false, message: 'That contract is not on offer.' };
+  if (c.expiresUt !== undefined && ut >= c.expiresUt) return { ok: false, message: 'That offer has been withdrawn. The board moved on; it often does.' };
   c.status = 'active';
   c.acceptedUt = ut;
   const notices: CareerNotice[] = [];

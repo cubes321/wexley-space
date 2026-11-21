@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadFixture } from '../app/fixtures';
-import { elementsToState } from '../core/orbit/conic';
+import { elementsToState, stateToElements } from '../core/orbit/conic';
 import type { SimEvent, VesselState, WorldState } from '../core/types';
 import { createWorld } from '../core/world';
 import { PART_CATALOGUE } from '../data/parts';
@@ -336,6 +336,25 @@ describe('survey flyby (closeApproach), delivery mass and precise recovery', () 
     expect(meets(cond, v, [], ctx, s.ut)).toBe(false);
     expect(meets({ ...cond, body: 'morrow' }, setOrbit(v, 'pip', 15_000, 200_000, s.ut, 0.01), [], ctx, s.ut)).toBe(false);
     expect(meets(cond, activeOf(fixture('pip-landed')), [], ctx, 0)).toBe(false);
+  });
+
+  it('close approach on a hyperbolic pass (the usual arrival from Brindle)', () => {
+    const cond: ContractCondition = { kind: 'closeApproach', body: 'pip', maxAlt: 20_000 };
+    const pip = HALDEN_SYSTEM.bodies.pip;
+    const s = fixture('pip-orbit');
+    const v = activeOf(s);
+    /** Faster than escape at periapsis `peAlt`, then `dt` seconds along the path (negative: before periapsis). */
+    const pass = (peAlt: number, dt: number) => {
+      const rp = pip.radius + peAlt;
+      const speed = 1.3 * Math.sqrt((2 * pip.mu) / rp);
+      const el = stateToElements({ pos: { x: rp, y: 0 }, vel: { x: 0, y: speed } }, pip.mu, 0);
+      expect(el.e).toBeGreaterThan(1);
+      const sv = elementsToState(el, pip.mu, dt);
+      return Object.assign(v, { parentBodyId: 'pip', situation: 'rails', orbit: el, pos: sv.pos, vel: sv.vel, landedSurfaceAngle: null });
+    };
+    expect(meets(cond, pass(15_000, 600), [], ctx, 600)).toBe(true); // outbound, periapsis under the limit
+    expect(meets(cond, pass(30_000, 600), [], ctx, 600)).toBe(false); // outbound, periapsis over it
+    expect(meets(cond, pass(15_000, -600), [], ctx, -600)).toBe(false); // inbound, still high
   });
 
   it('landed with a minimum mass: the whole vessel, propellant included', () => {

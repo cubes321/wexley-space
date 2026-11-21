@@ -290,7 +290,12 @@ export function rollContract(slot: GenSlot, rng: Rng, seq: number, usedText: Rea
     }
     case 'delivery': {
       const t = pick(rng, DELIVERY_TONNES[b.region]);
-      conditions = [{ kind: 'landed', body: b.id, minMass: t * 1000 }];
+      // Arrive, then land: a lander already parked there cannot hop to deliver.
+      conditions = [
+        { kind: 'soi', body: b.id },
+        { kind: 'landed', body: b.id, minMass: t * 1000 },
+      ];
+      sequence = true;
       fill.mass = formatTonnes(t * 1000);
       value = contractValue('delivery', dv, b.region, massMult(t));
       break;

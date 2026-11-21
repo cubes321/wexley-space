@@ -169,6 +169,24 @@ describe('the supply', () => {
     expect(new Set(c.contracts.list.map((x) => x.id)).size).toBe(c.contracts.list.length);
   });
 
+  it('an offer past its expiry cannot be signed, even before the board is tidied', () => {
+    const c = careerWith(EARLY, 9);
+    const e = generated(c, 'offered')[0];
+    const r = acceptContract(c, e.id, e.expiresUt!);
+    expect(r.ok).toBe(false);
+    expect(e.status).toBe('offered');
+    expect(acceptContract(c, e.id, e.expiresUt! - 1).ok).toBe(true);
+  });
+
+  it('a surface delivery needs an arrival first: a lander parked there cannot hop to deliver', () => {
+    for (let seed = 1; seed < 40; seed++) {
+      for (const e of generated(careerWith([...EARLY, 'm-pip-flyby', 'm-pip-orbit'], seed)).filter((x) => x.def.gen!.template === 'delivery')) {
+        expect(e.def.sequence).toBe(true);
+        expect(e.def.conditions.map((x) => x.kind)).toEqual(['soi', 'landed']);
+      }
+    }
+  });
+
   it('offers expire and are replaced; declined ones leave the board; the timed refresh is quiet', () => {
     const c = careerWith(EARLY, 4);
     const first = generated(c).map((e) => e.id);
