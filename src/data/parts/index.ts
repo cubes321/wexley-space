@@ -1,6 +1,7 @@
 import type { PartCatalogue, PartDef } from '../../core/types';
 import { WAVE1_PARTS } from './catalogue2';
 import { WAVE3_PARTS } from './catalogue3';
+import { WAVE4_PARTS } from './catalogue4';
 import { PALETTE, rect, stackNodes, trapezoid } from './shapes';
 
 export { PALETTE } from './shapes';
@@ -163,7 +164,7 @@ const fin: PartDef = {
 export const STARTER_PARTS: PartDef[] = [pod, parachute, tank, engine, decoupler, fin];
 
 /** Every part in the game, in palette order. */
-export const ALL_PARTS: PartDef[] = [...STARTER_PARTS, ...WAVE1_PARTS, ...WAVE3_PARTS];
+export const ALL_PARTS: PartDef[] = [...STARTER_PARTS, ...WAVE1_PARTS, ...WAVE3_PARTS, ...WAVE4_PARTS];
 
 /** Every part in the game, keyed by id. */
 export const PART_CATALOGUE: PartCatalogue = Object.fromEntries(ALL_PARTS.map((p) => [p.id, p]));
