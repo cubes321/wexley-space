@@ -78,8 +78,8 @@ export function createScene(): Scene {
   const message = (e: SimEvent): string | null => {
     if (e.type === 'warpChanged' && e.reason !== 'player') {
       const rate = WARP_RATES[e.warpIndex] ?? 1;
-      if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}×: ${e.reason.slice(WARP_REFUSED_PREFIX.length)}`;
-      return `Time warp reduced to ${rate}×: ${e.reason}`;
+      if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}Ã—: ${e.reason.slice(WARP_REFUSED_PREFIX.length)}`;
+      return `Time warp reduced to ${rate}Ã—: ${e.reason}`;
     }
     if (e.type === 'situationChanged' && e.to === 'rails') {
       const now = performance.now() / 1000;

@@ -156,6 +156,10 @@ async function boot(): Promise<void> {
       }
       return autopilot?.pilot.phase ?? null;
     },
+    /** The autopilot's phase while it is flying, else null (it lets go at 'orbit' / 'landed'). */
+    get autopilotPhase() {
+      return autopilot?.pilot.phase ?? null;
+    },
     /** Run n ticks immediately with neutral input (works while paused). */
     step(n = 1) {
       for (let i = 0; i < n; i++) dispatch(loop.tick(world, NEUTRAL_INPUT));

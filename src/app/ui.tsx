@@ -63,7 +63,7 @@ export const APP_CSS = `
 .wxa-game-title span { color: var(--wx-orange); }
 .wxa-tagline { color: var(--wx-dim); margin-bottom: 18px; }
 .wxa-hint {
-  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%);
   pointer-events: auto; display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 14px;
   background: var(--wx-panel); border: 1px solid var(--wx-edge); border-top: 2px solid var(--wx-orange);
   border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.35); white-space: nowrap;

@@ -88,6 +88,7 @@ export class GameSession {
 
   /** Clear the pad, put the rocket on it, remember both states and autosave. */
   launchRocket(blueprint: Blueprint): void {
+    this.memo.value = null;
     this.preLaunch = serialize(this.world, 'Before launch');
     clearLaunchSite(this.world);
     const id = this.world.spawnOnPad(blueprint);
