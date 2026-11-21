@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arcHalfAngle, bandHalfAngle, gridRange, lodLevel, lodStep } from './arc';
+import { arcHalfAngle, bandHalfAngle, gridRange, lodLevel, lodStep, skyProjection, skyVisibility } from './arc';
 
 const R = 640_000;
 
@@ -68,5 +68,58 @@ describe('gridRange', () => {
     const r = gridRange(0.5, Math.PI, step);
     expect(r.full).toBe(true);
     expect(r.k1 - r.k0 + 1).toBe(1024);
+  });
+});
+
+describe('skyProjection', () => {
+  it('draws a body at its true position and size while it is inside the sky circle', () => {
+    const p = skyProjection(1e6, 2e5, 1e-4, 300);
+    expect(p).toEqual({ distPx: 100, radiusPx: 20, trueScale: true });
+  });
+  it('pulls a far body in to the sky circle, keeping its angular size', () => {
+    // Brindle seen from Pip's orbit: 640 km radius at about 10,800 km.
+    const p = skyProjection(10.8e6, 640e3, 0.05, 300);
+    expect(p.trueScale).toBe(false);
+    expect(p.distPx).toBe(300);
+    expect(p.radiusPx / p.distPx).toBeCloseTo(640e3 / 10.8e6, 12);
+  });
+  it('is continuous where the two meet', () => {
+    const ppm = 1e-4;
+    const at = 300 / ppm;
+    const a = skyProjection(at * (1 - 1e-9), 5e5, ppm, 300);
+    const b = skyProjection(at * (1 + 1e-9), 5e5, ppm, 300);
+    expect(a.distPx).toBeCloseTo(b.distPx, 5);
+    expect(a.radiusPx).toBeCloseTo(b.radiusPx, 5);
+  });
+});
+
+describe('skyVisibility', () => {
+  // Camera 100 km above a 640 km body, on its +y axis.
+  const cam = { x: 0, y: R + 100_000 };
+  it('hides a body straight through the occluder', () => {
+    expect(skyVisibility(cam.x, cam.y, 0, -1, 1e9, 1e6, R)).toBe(0);
+  });
+  it('shows a body overhead or level with the camera', () => {
+    expect(skyVisibility(cam.x, cam.y, 0, 1, 1e9, 1e6, R)).toBe(1);
+    expect(skyVisibility(cam.x, cam.y, 1, 0, 1e9, 1e6, R)).toBe(1);
+  });
+  it('shows a body that is in front of the occluder', () => {
+    // Looking down at something 50 km below the camera, above the ground.
+    expect(skyVisibility(cam.x, cam.y, 0, -1, 50_000, 1_000, R)).toBe(1);
+  });
+  it('fades smoothly across the limb', () => {
+    // The horizon direction from the camera: tangent to the sphere.
+    const d = Math.hypot(cam.x, cam.y);
+    const dip = Math.asin(R / d); // angle between straight down and the limb
+    const at = (off: number) => {
+      const a = -Math.PI / 2 + dip + off; // measured from straight down, towards +x
+      return skyVisibility(cam.x, cam.y, Math.cos(a), Math.sin(a), 1e10, 1e8, R);
+    };
+    const alpha = 1e8 / 1e10;
+    expect(at(-3 * alpha)).toBe(0);
+    expect(at(3 * alpha)).toBe(1);
+    const mid = at(0);
+    expect(mid).toBeGreaterThan(0.2);
+    expect(mid).toBeLessThan(0.8);
   });
 });
