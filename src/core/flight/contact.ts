@@ -232,6 +232,19 @@ export function supportIsStable(
   return lo < -SUPPORT_MARGIN && hi > SUPPORT_MARGIN;
 }
 
+/** Is any contact point of the vessel within SUPPORT_SLOP of the terrain (or in it)? */
+export function onTheGround(
+  v: VesselState,
+  body: BodyDef,
+  catalogue: PartCatalogue,
+  ut: number,
+  mp: MassProps = vesselMassProps(v.parts, catalogue),
+): boolean {
+  if (!body.terrain) return false;
+  if (altitudeAt(body, v.pos) - boundingRadius(v, mp, catalogue) > body.terrain.maxHeight + CONTACT_SKIP_MARGIN) return false;
+  return findContacts(v, mp, body, catalogue, ut, SUPPORT_SLOP).length > 0;
+}
+
 /** Is a landing leg part-way through deploying? (Its feet are still moving: do not settle.) */
 function legsSwinging(v: VesselState, catalogue: PartCatalogue): boolean {
   return v.parts.some((p) => {

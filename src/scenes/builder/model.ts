@@ -819,6 +819,11 @@ export function designFromBlueprint(bp: Blueprint, catalogue: PartCatalogue): De
     if (m) seq = Math.max(seq, Number(m[1]) + 1);
   }
   const auto = autoStages(parts, catalogue);
+  // Designs saved before legs could be staged (Wave 3) have them at -1: give them their default.
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.stage < 0 && getPartDef(catalogue, p.defId).landingLeg) parts[i] = { ...p, stage: auto.get(p.id) ?? -1 };
+  }
   const autoStaging = parts.every((p) => (auto.get(p.id) ?? -1) === p.stage);
   const d: Design = { name: bp.name, parts, rootId: bp.rootId, nextSeq: seq, autoStaging, stageCount: 0 };
   return compactStages(d);

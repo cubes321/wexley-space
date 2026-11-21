@@ -459,6 +459,14 @@ describe('landing gear and chutes in the staging (S9)', () => {
     expect(stageEntries(d, CAT)[1].map((e) => e.defId)).toEqual(['legs-s']);
   });
 
+  it('gives legs saved unstaged by an older builder their default stage', () => {
+    const bp = toBlueprint(lander(false))!;
+    for (const p of bp.parts) if (p.defId === 'legs-s') p.stage = -1;
+    const d = designFromBlueprint(bp, CAT);
+    expect(stageOf(d, 'legs-s')).toEqual([1]);
+    expect(d.autoStaging).toBe(true);
+  });
+
   it('opens the drogue first, then the main chute with the legs', () => {
     const d = lander(true);
     expect(stageOf(d, 'chute-drogue')).toEqual([1]);

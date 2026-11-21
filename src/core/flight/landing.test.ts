@@ -108,6 +108,36 @@ describe('slopes and tipping', () => {
     expect(activeVessel(world)!.situation).toBe('landed');
   });
 
+  it('SAS hold left on does not keep a lander balancing on one foot', { timeout: 30_000 }, () => {
+    const site = findSite(body, 0.12, 0.18);
+    const v = lander({ deployed: true });
+    holdAbove(v, HILLY, 'hilly', site, 0.3, 1.5);
+    const world = worldWith(HILLY, v);
+    const events: SimEvent[] = [];
+    const landed = runUntilLanded(world, 20, events, { sasMode: 'hold' })!;
+    expect(landed.situation).toBe('landed');
+    expect(landed.sasMode).toBe('hold');
+    expect(tiltFromSlope(landed, body, world.state.ut)).toBeLessThan(0.05);
+  });
+
+  it('a lander standing on the hillside lifts off once and climbs', { timeout: 30_000 }, () => {
+    const v = lander({ deployed: true });
+    holdAbove(v, HILLY, 'hilly', theta, 0.3, 1);
+    const world = worldWith(HILLY, v);
+    const events: SimEvent[] = [];
+    runUntilLanded(world, 30, events);
+    expect(activeVessel(world)!.situation).toBe('landed');
+    const h0 = heightAboveTerrain(body, activeVessel(world)!.pos, world.state.ut);
+    const after: SimEvent[] = [];
+    activeVessel(world)!.parts.find((p) => p.id === 'engine')!.active = true; // (legs already staged)
+    after.push(...world.step(PHYSICS_DT, input({ throttleSet: 1, sasMode: 'hold' })));
+    for (let i = 0; i < 3 * 60; i++) after.push(...world.step(PHYSICS_DT, NEUTRAL_INPUT));
+    const changes = after.filter((e) => e.type === 'situationChanged');
+    expect(changes).toEqual([expect.objectContaining({ from: 'landed', to: 'flight' })]);
+    expect(after.some((e) => e.type === 'landed' || e.type === 'partDestroyed')).toBe(false);
+    expect(heightAboveTerrain(body, activeVessel(world)!.pos, world.state.ut)).toBeGreaterThan(h0 + 20);
+  });
+
   it('a tall stack without legs set down on the same hillside topples onto its side', { timeout: 30_000 }, () => {
     const v = tallStack();
     holdAbove(v, HILLY, 'hilly', theta, 0.3, 1);
@@ -225,6 +255,7 @@ describe('a scripted powered landing on Pip', () => {
     let legsOut = false;
     let touchdownSpeed = -1;
     let contact = false;
+    let contactSpeed = -1;
     for (let i = 0; i < 10 * 60 * 60; i++) {
       const s = activeVessel(world);
       if (!s || s.situation === 'landed') break;
@@ -237,7 +268,10 @@ describe('a scripted powered landing on Pip', () => {
       const vUp = rel.x * up.x + rel.y * up.y;
       const h = lowestPointHeight(s, pip, world.state.ut);
       // Contact light: engine off, hands off.
-      if (h < 0.3) contact = true;
+      if (h < 0.3 && !contact) {
+        contact = true;
+        contactSpeed = -vUp;
+      }
 
       const over: Partial<ControlInput> = {};
       if (!legsOut && h < 400) {
@@ -264,14 +298,18 @@ describe('a scripted powered landing on Pip', () => {
       if (touched && touched.type === 'landed') touchdownSpeed = touched.speed;
     }
     const end = activeVessel(world)!;
-    const info = JSON.stringify({ touchdownSpeed, events: events.filter((e) => e.type !== 'engineFlameout') });
+    const info = JSON.stringify({ touchdownSpeed, contactSpeed, events: events.filter((e) => e.type !== 'engineFlameout') });
     expect(end.situation, info).toBe('landed');
     expect(end.parentBodyId).toBe('pip');
     expect(end.parts, info).toHaveLength(5);
     expect(events.some((e) => e.type === 'partDestroyed'), info).toBe(false);
+    // Standing on its feet: tilted only as much as the ground under it.
     expect(tiltFromSlope(end, pip, world.state.ut), info).toBeLessThan(0.1);
-    expect(tiltFromVertical(end), info).toBeLessThan(0.15);
-    expect(touchdownSpeed, info).toBeLessThan(PART_CATALOGUE['legs-s'].landingLeg!.maxTouchdownSpeed);
+    expect(tiltFromVertical(end), info).toBeLessThan(terrainSlope(pip, surfaceAngleAt(pip, end.pos, world.state.ut)) + 0.1);
+    // A controlled touchdown: coming down at a few m/s when the contact light came on.
+    expect(contactSpeed, info).toBeGreaterThan(0);
+    expect(contactSpeed, info).toBeLessThan(6);
+    expect(touchdownSpeed, info).toBeGreaterThanOrEqual(0);
     // Throttle cut on the ground: it stays put.
     for (let i = 0; i < 120; i++) world.step(PHYSICS_DT, input({ throttleSet: 0 }));
     expect(activeVessel(world)!.situation).toBe('landed');

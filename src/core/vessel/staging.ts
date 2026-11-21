@@ -51,6 +51,8 @@ export function splitAtDecoupler(
   const sepParts: PartState[] = v.parts
     .filter((p) => sepIds.has(p.id))
     .map((p) => (p.id === decouplerId ? { ...p, parentId: null, active: true } : p));
+  // Its engines have not pushed the new vessel yet (S9: `burning` is per step).
+  for (const p of sepParts) if (p.burning) p.burning = false;
   const sepProps = vesselMassProps(sepParts, catalogue);
 
   // The separated half starts as the same rigid-body motion, evaluated at its own centre of mass.
