@@ -31,12 +31,67 @@ const VOICE_BOOST = 3.2;
 /** Voice level relative to the master volume, after the boost and compressor (which adds its own make-up gain, about +7 dB; 0.85 keeps peaks under full scale at volume 1). */
 const VOICE_GAIN = 0.85;
 
-interface Clips {
+/** The voice output chain on one AudioContext, shared by the announcer and the training officer (`guide.ts`). */
+export interface VoiceBus {
   ctx: AudioContext;
   /** Where clip sources connect. */
   input: GainNode;
   /** Final gain: follows the volume and mute settings. */
   out: GainNode;
+}
+
+let bus: VoiceBus | null = null;
+
+/** The shared voice chain on `ctx` (made once per page): source -> boost -> compressor -> out (volume / mute) -> destination. */
+export function voiceBus(ctx: AudioContext): VoiceBus {
+  if (bus && bus.ctx === ctx) return bus;
+  const boost = ctx.createGain();
+  boost.gain.value = VOICE_BOOST;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.knee.value = 8;
+  comp.ratio.value = 8;
+  comp.attack.value = 0.003;
+  comp.release.value = 0.12;
+  const out = ctx.createGain();
+  out.gain.value = 0;
+  boost.connect(comp).connect(out).connect(ctx.destination);
+  bus = { ctx, input: boost, out };
+  return bus;
+}
+
+/** Follow the volume and mute settings (call every frame a voice may be heard). */
+export function setVoiceLevel(b: VoiceBus): void {
+  const s = audioSettings.value;
+  b.out.gain.setTargetAtTime(s.muted ? 0 : s.volume * VOICE_GAIN, b.ctx.currentTime, 0.02);
+}
+
+/**
+ * Who is speaking, so the two voices never talk over each other: the announcer starts nothing
+ * while the training officer speaks, and the training officer waits for the announcer's line to
+ * end (or, for a time-critical instruction, cuts it short with `stopAnnouncer`).
+ */
+export const voiceChannel = {
+  announcer: false,
+  guide: false,
+  stopAnnouncer: null as (() => void) | null,
+};
+
+/** Fetch and decode clips into a map as they arrive; failures are listed. */
+export function fetchClips<K extends string>(ctx: AudioContext, keys: readonly K[], url: (key: K) => string, into: Map<K, AudioBuffer>, failed: K[]): void {
+  for (const key of keys) {
+    fetch(url(key))
+      .then((r) => {
+        if (!r.ok) throw new Error(`${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((data) => ctx.decodeAudioData(data))
+      .then((buf) => into.set(key, buf))
+      .catch(() => failed.push(key));
+  }
+}
+
+interface Clips extends VoiceBus {
   buffers: Map<VoiceKey, AudioBuffer>;
   failed: VoiceKey[];
 }
@@ -50,30 +105,9 @@ function clipUrl(key: VoiceKey): string {
 /** Fetch and decode every clip into the engine's context (once per page). */
 function loadClips(ctx: AudioContext): Clips {
   if (clips && clips.ctx === ctx) return clips;
-  // source -> boost -> compressor -> out (volume / mute) -> destination
-  const boost = ctx.createGain();
-  boost.gain.value = VOICE_BOOST;
-  const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -14;
-  comp.knee.value = 8;
-  comp.ratio.value = 8;
-  comp.attack.value = 0.003;
-  comp.release.value = 0.12;
-  const out = ctx.createGain();
-  out.gain.value = 0;
-  boost.connect(comp).connect(out).connect(ctx.destination);
-  const loaded: Clips = { ctx, input: boost, out, buffers: new Map(), failed: [] };
+  const loaded: Clips = { ...voiceBus(ctx), buffers: new Map(), failed: [] };
   clips = loaded;
-  for (const key of VOICE_KEYS) {
-    fetch(clipUrl(key))
-      .then((r) => {
-        if (!r.ok) throw new Error(`${r.status}`);
-        return r.arrayBuffer();
-      })
-      .then((data) => ctx.decodeAudioData(data))
-      .then((buf) => loaded.buffers.set(key, buf))
-      .catch(() => loaded.failed.push(key));
-  }
+  fetchClips(ctx, VOICE_KEYS, clipUrl, loaded.buffers, loaded.failed);
   return loaded;
 }
 
@@ -114,7 +148,9 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
     }
     source = null;
     playing = null;
+    voiceChannel.announcer = false;
   };
+  if (hasWindow) voiceChannel.stopAnnouncer = stop;
 
   const start = (key: VoiceKey): boolean => {
     const c = clips;
@@ -130,11 +166,13 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
       if (source === src) {
         source = null;
         playing = null;
+        voiceChannel.announcer = false;
       }
     };
     src.start();
     source = src;
     playing = key;
+    voiceChannel.announcer = true;
     log(key);
     return true;
   };
@@ -186,18 +224,15 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
       lastActiveId = activeId;
 
       const engine = currentEngine();
-      if (engine) {
-        const c = loadClips(engine.ctx);
-        const s = audioSettings.value;
-        c.out.gain.setTargetAtTime(s.muted ? 0 : s.volume * VOICE_GAIN, engine.ctx.currentTime, 0.02);
-      }
+      if (engine) setVoiceLevel(loadClips(engine.ctx));
 
       queue.update(now);
       if (queue.interrupt) {
         queue.interrupt = false;
         stop();
       }
-      if (playing || f.paused) return;
+      // The training officer has the floor: queued lines wait (and go stale) rather than talk over her.
+      if (playing || f.paused || voiceChannel.guide) return;
       const key = queue.take(now);
       if (!key) return;
       if (!engine) log(`${key} (audio locked, dropped)`);
@@ -207,6 +242,7 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
     dispose() {
       disposed = true;
       stop();
+      if (voiceChannel.stopAnnouncer === stop) voiceChannel.stopAnnouncer = null;
       queue.clear();
       events.length = 0;
       if (hasWindow) {

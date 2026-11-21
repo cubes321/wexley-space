@@ -6,7 +6,8 @@ import { APP_CSS, Buttons, MemoBody, Panel, type MenuItem } from '../../app/ui';
 /**
  * The flight scene's own overlays (S5, S11): the Esc menu, the flight-ended panel, the
  * "leave it behind?" question, and a hint to recover a vessel that has landed back home. The
- * scene owns the state; these only draw it.
+ * scene owns the state; these only draw it. During Flight Training the Esc menu and the
+ * flight-ended panel offer only Restart training and Main menu.
  */
 
 export type LeaveTarget = 'hub' | 'tracking' | 'start';
@@ -39,6 +40,9 @@ export interface FlightMenuActions {
   canRecover: () => boolean;
   /** What "Revert to launch" will bring back, or null when it is not available. */
   revertNote: () => string | null;
+  /** Flight Training is running: the menus offer only Restart training and Main menu. */
+  training: () => boolean;
+  restartTraining(): void;
 }
 
 export function FlightMenus({ model, actions }: { model: FlightMenuModel; actions: FlightMenuActions }) {
@@ -48,8 +52,28 @@ export function FlightMenus({ model, actions }: { model: FlightMenuModel; action
   const leaving = model.leaving.value;
   const revertNote = actions.revertNote();
 
+  const training = actions.training();
   let body = null;
-  if (leaving) {
+  if (training && (ended || open)) {
+    const items: MenuItem[] = [
+      ...(ended ? [] : [{ label: 'Resume', key: 'Esc', primary: true, onClick: actions.resume }]),
+      { label: 'Restart training', primary: !!ended, onClick: actions.restartTraining },
+      { label: 'Main menu', onClick: () => actions.leave('start') },
+    ];
+    body = (
+      <div class="wxa-backdrop" onClick={(e) => !ended && e.target === e.currentTarget && actions.resume()}>
+        <Panel kicker={ended ? 'Flight Training · Flight ended' : 'Paused · Flight Training'} heading={ended ? 'Training vehicle lost' : 'Options under review'}>
+          <p class={ended ? undefined : 'wxa-note'}>
+            {ended
+              ? 'Intern One did not survive the lesson. Learning & Development has several more; restart and the instructions pick up from the first control.'
+              : 'Flight Training is a practice run: nothing is saved or charged. Restart puts Intern One back on the pad.'}
+          </p>
+          <Buttons items={items} />
+          <FlightSettings />
+        </Panel>
+      </div>
+    );
+  } else if (leaving) {
     const items: MenuItem[] = [
       { label: `Abandon ${leaving.vesselName} and leave`, primary: true, onClick: actions.abandon },
       ...(actions.canRevertToLaunch() ? [{ label: 'Revert to launch instead', onClick: actions.revertToLaunch }] : []),

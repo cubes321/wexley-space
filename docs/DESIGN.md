@@ -146,6 +146,16 @@ roster, all in deadpan corporate voice; no bankruptcy game-over and no real-time
   contracts; a first balance pass. The Milestone 3 gate (a career played from first launch
   to a Pip landing and return) is still to be met by hand. State: `docs/BACKLOG.md`.
 
+### Flight Training (done)
+A guided first flight outside career and sandbox: "Flight training" on the start screen (or
+`/?scene=training`) puts Intern One on the pad of a test world, never saved, and a card plus a
+training officer's voice (Kokoro `bf_emma`, distinct from the announcer) talk the player through
+SAS, throttle, staging, the lean east, the gravity turn, cutting at 80 km, coasting with warp
+and the circularising burn, with corrections when things go wrong. Ends at orbit. Code:
+`src/app/training/` (pure steps and their facts, the card), `src/audio/guide.ts` (the voice),
+`public/voice/training/` (script and clips; `scripts/render-voice.py` re-renders them),
+`tests/trainingFlight.test.ts` (scripted students fly it by the card).
+
 ### Later, unscheduled
 Docking and stations, re-entry heating, rovers, communications range, data-driven mod parts,
 desktop packaging.

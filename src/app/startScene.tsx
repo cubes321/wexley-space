@@ -12,7 +12,9 @@ import { APP_CSS, Buttons } from './ui';
  * The start screen (S5, programme flow by S11): "Continue" resumes the programme from its
  * autosave, "New programme" starts an empty one (asking first if there is one on file) in
  * Career or Sandbox mode (S12), and "Load or import" lists the save slots and takes an exported
- * file.
+ * file. "Flight training" is the guided first flight (`src/app/training`): Intern One on the pad
+ * of a test world, with a card and a training officer's voice walking the player into orbit. It is
+ * outside any programme, and nothing about it is saved.
  * Behind it, a still picture of Brindle's limb under a starfield.
  */
 
@@ -35,6 +37,10 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
     const r = ctx.session.continueProgramme();
     if (r.ok) go(r);
     else setError(r.message);
+  };
+  const train = () => {
+    ctx.session.startTraining();
+    ctx.scenes.goTo('flight', { message: 'Flight Training. Learning & Development will talk you through it.' });
   };
   const start = () => {
     ctx.session.newProgramme(name, kind);
@@ -109,11 +115,12 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
               onClick: cont,
             },
             { label: 'New programme', primary: !onFile, onClick: () => setMode('new') },
+            { label: 'Flight training', title: 'A guided first flight to orbit, with voice instructions. Nothing is saved.', onClick: train },
             { label: 'Load or import', onClick: () => setMode('load') },
           ]}
         />
         <div class="wxa-small wxa-dim" style={{ marginTop: '10px' }}>
-          {info === null ? 'No programme on file.' : 'error' in info ? '' : `On file: ${info.label}`}
+          {info === null ? 'No programme on file. New here? Flight training talks you through your first trip to orbit.' : 'error' in info ? '' : `On file: ${info.label}`}
         </div>
         {info && 'error' in info && <div class="wxa-error">The autosave could not be read: {info.error}</div>}
       </>
