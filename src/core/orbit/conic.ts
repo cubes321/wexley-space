@@ -301,7 +301,8 @@ export function timeToApoapsis(el: OrbitElements, mu: number, ut: number): numbe
  * Points along an orbit for drawing, between two true anomalies (inclusive).
  *
  * - Ellipse: defaults to one whole revolution starting at apoapsis (-PI .. PI), so the first
- *   and last points coincide. `toTrueAnomaly` may exceed `fromTrueAnomaly` by up to 2 PI.
+ *   and last points coincide. The arc always runs forward (direction of motion) from
+ *   `fromTrueAnomaly` to `toTrueAnomaly`; if to < from, 2 PI is added to it.
  *   `maxRadius` is ignored.
  * - Hyperbola: the range is clipped to where r <= maxRadius. maxRadius defaults to
  *   max(10 r_pe, 4 |a|).
@@ -330,6 +331,9 @@ export function sampleOrbit(
     } else {
       if (from === undefined) from = to! - TWO_PI;
       else if (to === undefined) to = from + TWO_PI;
+      // Always go forward along the orbit: an arc that passes apoapsis has to < from when
+      // both come from trueAnomalyAt (which returns (-PI, PI]).
+      while (to! < from) to = to! + TWO_PI;
       X0 = eccentricFromTrue(from, el.e);
       X1 = eccentricFromTrue(to!, el.e);
       // Same point of the orbit should not collapse a full-revolution request.

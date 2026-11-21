@@ -304,6 +304,15 @@ describe('sampleOrbit', () => {
     expect(pts[2].y).toBeCloseTo(1e6, 3);
   });
 
+  it('runs forward across apoapsis when to < from', () => {
+    const el: OrbitElements = { a: 1e6, e: 0.5, argPe: 0, meanAnomalyAtEpoch: 0, epoch: 0, dir: 1 };
+    const pts = sampleOrbit(el, 21, { fromTrueAnomaly: 2.5, toTrueAnomaly: -2.5 });
+    // The midpoint is apoapsis, not periapsis.
+    expect(norm(pts[10])).toBeCloseTo(apoapsisRadius(el), 3);
+    expect(diff(pts[0], positionAtTrueAnomaly(el, 2.5))).toBeLessThan(1e-6);
+    expect(diff(pts[20], positionAtTrueAnomaly(el, -2.5))).toBeLessThan(1e-6);
+  });
+
   it('clips a hyperbola at maxRadius', () => {
     const el = stateToElements(conicState(MU, RP, 1.3, 0, 1, 0), MU, 0);
     const pts = sampleOrbit(el, 101, { maxRadius: 5e6 });

@@ -1,6 +1,6 @@
-import type { BodyDef, BodyId, StarSystem, StateVector, TrajectoryPatch } from '../types';
+import type { BodyDef, BodyId, OrbitElements, StarSystem, StateVector, TrajectoryPatch } from '../types';
 import { terrainClearanceAltitude } from '../bodies/surface';
-import { elementsToState, orbitPeriod, stateToElements } from './conic';
+import { apoapsisRadius, elementsToState, orbitPeriod, stateToElements } from './conic';
 import { bodyStateAt } from './frames';
 import { descentTime, nextSoiTransition } from './soi';
 
@@ -11,19 +11,38 @@ import { descentTime, nextSoiTransition } from './soi';
 export const CLOSED_ORBIT_SEARCH_REVOLUTIONS = 1;
 
 /**
- * The radius at which a patch around `body` ends by descending, and why.
- * - Body with air: the top of the atmosphere ('atmosphere').
- * - Airless body: radius + terrainClearanceAltitude ('impact').
- * - If the start point is already below that floor (a vessel still climbing out of the air,
- *   or skimming low terrain), the floor is the datum radius instead ('impact'), so an ascent
- *   shows its whole ballistic arc rather than an immediate end.
+ * When and why a patch around `body` ends by descending; null if it never does.
+ *
+ * The floor is the top of the atmosphere ('atmosphere') on a body with air, otherwise
+ * radius + terrainClearanceAltitude ('impact'). The patch ends at the next downward crossing.
+ *
+ * Starting below the floor (a vessel still climbing out of the air, or skimming low terrain):
+ * - the end is whichever comes first of the next fresh downward crossing of the floor (it
+ *   climbs out and comes back) and descending through the datum radius ('impact'), so an
+ *   ascent shows its whole ballistic arc instead of ending at once;
+ * - a closed orbit that stays between the datum and the floor ends at once (endUt = start)
+ *   with the floor's reason: it is already in the air / below the safe altitude.
+ * The datum 'impact' is a vacuum estimate: real terrain is 0..maxHeight above the datum.
  */
-function descentFloor(body: BodyDef, rNow: number): { r: number; end: 'impact' | 'atmosphere' } {
+function descentEvent(
+  body: BodyDef,
+  el: OrbitElements,
+  rNow: number,
+  ut: number,
+): { ut: number; end: 'impact' | 'atmosphere' } | null {
   const floor = body.atmosphere
     ? { r: body.radius + body.atmosphere.height, end: 'atmosphere' as const }
     : { r: body.radius + terrainClearanceAltitude(body), end: 'impact' as const };
-  if (rNow < floor.r) return { r: body.radius, end: 'impact' };
-  return floor;
+  if (rNow >= floor.r) {
+    const t = descentTime(el, body.mu, floor.r, ut);
+    return Number.isFinite(t) ? { ut: t, end: floor.end } : null;
+  }
+  const tFloor = descentTime(el, body.mu, floor.r, ut, false);
+  const tDatum = descentTime(el, body.mu, body.radius, ut);
+  if (tDatum <= tFloor && Number.isFinite(tDatum)) return { ut: tDatum, end: 'impact' };
+  if (Number.isFinite(tFloor)) return { ut: tFloor, end: floor.end };
+  if (el.a > 0 && apoapsisRadius(el) <= floor.r) return { ut, end: floor.end };
+  return null;
 }
 
 /**
@@ -47,8 +66,8 @@ export function predictPatches(
   while (patches.length < maxPatches) {
     const body = system.bodies[curId];
     const el = stateToElements(cur, body.mu, t);
-    const floor = descentFloor(body, Math.hypot(cur.pos.x, cur.pos.y));
-    const floorUt = descentTime(el, body.mu, floor.r, t);
+    const descent = descentEvent(body, el, Math.hypot(cur.pos.x, cur.pos.y), t);
+    const floorUt = descent ? descent.ut : Infinity;
 
     const period = orbitPeriod(el, body.mu);
     const horizon = Number.isFinite(period) ? t + CLOSED_ORBIT_SEARCH_REVOLUTIONS * period : Infinity;
@@ -83,8 +102,8 @@ export function predictPatches(
       continue;
     }
 
-    if (Number.isFinite(floorUt)) {
-      patches.push({ bodyId: curId, elements: el, startUt: t, endUt: floorUt, end: floor.end, nextBodyId: null });
+    if (descent) {
+      patches.push({ bodyId: curId, elements: el, startUt: t, endUt: descent.ut, end: descent.end, nextBodyId: null });
     } else {
       patches.push({ bodyId: curId, elements: el, startUt: t, endUt: Infinity, end: 'none', nextBodyId: null });
     }

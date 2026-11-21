@@ -35,17 +35,23 @@ import { bodyStateAt, childBodies } from './frames';
 const MAX_REVOLUTIONS = 10_000;
 const MAX_SAMPLES_PER_CHILD = 200_000;
 const ROOT_TIME_TOL = 1e-6;
+/**
+ * Relative radius tolerance for "already on the boundary". Re-querying at exactly a returned
+ * event time must give that same time, not one revolution later because rounding put the
+ * object a hair on the wrong side.
+ */
+const BOUNDARY_TOL = 1e-9;
 
 /**
  * Earliest time >= fromUt at which the orbit leaves a sphere of radius `soi` outbound.
- * fromUt itself if already outside and moving out. Infinity if never.
+ * fromUt itself if already outside (or on the boundary) and moving out. Infinity if never.
  */
 export function soiExitTime(el: OrbitElements, mu: number, soi: number, fromUt: number): number {
   if (!Number.isFinite(soi)) return Infinity;
   const s = elementsToState(el, mu, fromUt);
   const r = Math.hypot(s.pos.x, s.pos.y);
   const rv = s.pos.x * s.vel.x + s.pos.y * s.vel.y;
-  if (r >= soi && rv > 0) return fromUt;
+  if (r >= soi * (1 - BOUNDARY_TOL) && rv > 0) return fromUt;
   if (el.a > 0 && apoapsisRadius(el) < soi) return Infinity;
   const X = anomalyAtRadius(el, soi);
   if (X === null) return Infinity;
@@ -54,14 +60,21 @@ export function soiExitTime(el: OrbitElements, mu: number, soi: number, fromUt: 
 }
 
 /**
- * Next time >= fromUt the orbit descends through radius `r` (inbound crossing). fromUt if it is
- * already at or below `r` and descending. Infinity if never.
+ * Next time >= fromUt the orbit descends through radius `r` (inbound crossing). If it is
+ * already at or below `r` and descending: fromUt when `includeNow` (the default), otherwise the
+ * next fresh crossing after it has climbed back out. Infinity if never.
  */
-export function descentTime(el: OrbitElements, mu: number, r: number, fromUt: number): number {
+export function descentTime(
+  el: OrbitElements,
+  mu: number,
+  r: number,
+  fromUt: number,
+  includeNow = true,
+): number {
   const s = elementsToState(el, mu, fromUt);
   const rNow = Math.hypot(s.pos.x, s.pos.y);
   const rv = s.pos.x * s.vel.x + s.pos.y * s.vel.y;
-  if (rNow <= r && rv <= 0) return fromUt;
+  if (includeNow && rNow <= r * (1 + BOUNDARY_TOL) && rv <= 0) return fromUt;
   if (periapsisRadius(el) >= r) return Infinity;
   const X = anomalyAtRadius(el, r);
   if (X === null) return Infinity;

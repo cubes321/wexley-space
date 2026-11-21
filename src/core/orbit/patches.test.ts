@@ -4,10 +4,10 @@ import { PART_CATALOGUE } from '../../data/parts';
 import { HALDEN_SYSTEM } from '../../data/system';
 import { terrainClearanceAltitude } from '../bodies/surface';
 import type { StateVector } from '../types';
-import { elementsToState, orbitPeriod, stateToElements } from './conic';
+import { anomalyAtRadius, elementsToState, orbitPeriod, stateToElements, timeAtAnomaly } from './conic';
 import { bodyStateAt, convertFrame } from './frames';
 import { predictPatches } from './patches';
-import { nextSoiTransition } from './soi';
+import { descentTime, nextSoiTransition, soiExitTime } from './soi';
 
 const sys = HALDEN_SYSTEM;
 const brindle = sys.bodies.brindle;
@@ -127,6 +127,48 @@ describe('predictPatches', () => {
     expect(mag(s.pos)).toBeCloseTo(brindle.radius, 2);
   });
 
+  /** Brindle orbit with the given periapsis/apoapsis altitudes, at `alt` going up or down. */
+  function brindleOrbitAt(peAlt: number, apAlt: number, alt: number, outbound: boolean) {
+    const rp = brindle.radius + peAlt;
+    const ra = brindle.radius + apAlt;
+    const el = { a: (rp + ra) / 2, e: (ra - rp) / (ra + rp), argPe: 0.3, meanAnomalyAtEpoch: 0, epoch: 0, dir: 1 as const };
+    const X = anomalyAtRadius(el, brindle.radius + alt)!;
+    const t = timeAtAnomaly(el, brindle.mu, outbound ? X : -X, 0);
+    return { sv: elementsToState(el, brindle.mu, t), t };
+  }
+
+  it('starting inside the air, climbing out: ends when it comes back down into the air', () => {
+    const { sv, t } = brindleOrbitAt(30_000, 200_000, 50_000, true);
+    const [p] = predictPatches(sys, 'brindle', sv, t, 3);
+    expect(p.end).toBe('atmosphere');
+    const s = elementsToState(p.elements, brindle.mu, p.endUt);
+    expect(mag(s.pos)).toBeCloseTo(brindle.radius + 64_000, 2);
+    expect(s.pos.x * s.vel.x + s.pos.y * s.vel.y).toBeLessThan(0);
+    expect(p.endUt).toBeGreaterThan(t + 0.5 * orbitPeriod(p.elements, brindle.mu));
+  });
+
+  it('starting inside the air, descending, periapsis above the datum: next fresh re-entry', () => {
+    const { sv, t } = brindleOrbitAt(30_000, 200_000, 50_000, false);
+    const [p] = predictPatches(sys, 'brindle', sv, t, 3);
+    expect(p.end).toBe('atmosphere');
+    expect(p.endUt).toBeGreaterThan(t + 0.5 * orbitPeriod(p.elements, brindle.mu));
+  });
+
+  it('starting inside the air, descending below the datum: impact', () => {
+    const { sv, t } = brindleOrbitAt(-100_000, 200_000, 50_000, false);
+    const [p] = predictPatches(sys, 'brindle', sv, t, 3);
+    expect(p.end).toBe('impact');
+    expect(p.endUt).toBeGreaterThan(t);
+    expect(mag(elementsToState(p.elements, brindle.mu, p.endUt).pos)).toBeCloseTo(brindle.radius, 2);
+  });
+
+  it('an orbit entirely inside the air ends at once', () => {
+    const r = brindle.radius + 40_000;
+    const sv = { pos: { x: r, y: 0 }, vel: { x: 0, y: Math.sqrt(brindle.mu / r) } };
+    const [p] = predictPatches(sys, 'brindle', sv, 10, 3);
+    expect(p).toMatchObject({ end: 'atmosphere', startUt: 10, endUt: 10 });
+  });
+
   it('a straight drop from rest (radial orbit) impacts without NaN', () => {
     const r0 = pip.radius + 20_000;
     const [p] = predictPatches(sys, 'pip', { pos: { x: r0, y: 0 }, vel: { x: 0, y: 0 } }, 0, 2);
@@ -220,6 +262,35 @@ describe('nextSoiTransition', () => {
     expect(tr).toMatchObject({ kind: 'exit', bodyId: 'brindle' });
     expect(mag(elementsToState(el, pip.mu, tr!.ut).pos)).toBeCloseTo(pip.soiRadius, 1);
     expect(nextSoiTransition(sys, 'pip', el, 0, tr!.ut - 1)).toBeNull();
+  });
+
+  it('re-querying at (or just around) a returned event time gives the same event', () => {
+    // SOI exit from Pip.
+    const rp = 400_000;
+    const vp = Math.sqrt((2 * pip.mu) / rp + 300 * 300);
+    const el = stateToElements({ pos: { x: rp, y: 0 }, vel: { x: 0, y: vp } }, pip.mu, 0);
+    const tExit = soiExitTime(el, pip.mu, pip.soiRadius, 0);
+    for (const dt of [0, 1e-6, -1e-6]) {
+      expect(Math.abs(soiExitTime(el, pip.mu, pip.soiRadius, tExit + dt) - tExit)).toBeLessThan(1e-5);
+    }
+    // Atmosphere descent on an ellipse.
+    const ra = brindle.radius + 300_000;
+    const rpe = brindle.radius + 20_000;
+    const eel = { a: (ra + rpe) / 2, e: (ra - rpe) / (ra + rpe), argPe: 1, meanAnomalyAtEpoch: 0.5, epoch: 0, dir: -1 as const };
+    const top = brindle.radius + 64_000;
+    const tDown = descentTime(eel, brindle.mu, top, 0);
+    for (const dt of [0, 1e-6, -1e-6]) {
+      expect(Math.abs(descentTime(eel, brindle.mu, top, tDown + dt) - tDown)).toBeLessThan(1e-5);
+    }
+    // SOI entry into Pip (transfer fixture).
+    const { ut, sv } = fixtureVessel('transfer');
+    const tel = stateToElements(sv, brindle.mu, ut);
+    const tr = nextSoiTransition(sys, 'brindle', tel, ut, ut + 30_000)!;
+    for (const dt of [0, 1e-6, -1e-6]) {
+      const again = nextSoiTransition(sys, 'brindle', tel, tr.ut + dt, tr.ut + 30_000)!;
+      expect(again.kind).toBe('enter');
+      expect(Math.abs(again.ut - tr.ut)).toBeLessThan(1e-5);
+    }
   });
 
   it('enters immediately when it starts inside a child SOI heading in', () => {
