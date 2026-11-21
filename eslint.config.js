@@ -16,7 +16,7 @@ const CORE_BANNED_IMPORTS = {
 };
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'release/**'] },
   ...tseslint.configs.recommended,
   {
     rules: {
