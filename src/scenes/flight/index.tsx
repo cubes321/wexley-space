@@ -3,8 +3,6 @@ import { signal } from '@preact/signals';
 import type { GameContext, Scene, SceneMount } from '../../app/scene';
 import { altitudeAt } from '../../core/bodies/surface';
 import type { SimEvent, VesselState } from '../../core/types';
-import { WARP_RATES } from '../../core/types';
-import { WARP_REFUSED_PREFIX } from '../../core/world';
 import { vesselBounds } from '../../core/vessel/massProps';
 import { Camera, MAX_PPM, screenRotation } from '../../render/camera';
 import { PlanetRenderer } from '../../render/flight/planet';
@@ -84,19 +82,14 @@ export function createScene(): Scene {
     model.event.value = { text, seq: ++eventSeq };
   };
 
-  /** HUD wording, with S5's warp reasons and fewer repeats of the rails message. */
+  /** HUD wording (warp changes through the HUD's shared warpMessage), with fewer repeats of the rails message. */
   const message = (e: SimEvent): string | null => {
-    if (e.type === 'warpChanged' && e.reason !== 'player') {
-      const rate = WARP_RATES[e.warpIndex] ?? 1;
-      if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}×: ${e.reason.slice(WARP_REFUSED_PREFIX.length)}`;
-      return `Time warp reduced to ${rate}×: ${e.reason}`;
-    }
     if (e.type === 'situationChanged' && e.to === 'rails') {
       const now = performance.now() / 1000;
       if (now - lastRailsMessage < RAILS_MESSAGE_GAP) return null;
       lastRailsMessage = now;
     }
-    return eventMessage(e, ctx.world.state.activeVesselId, ctx.system, ctx.catalogue);
+    return eventMessage(e, ctx.world.state.activeVesselId, ctx.system, ctx.catalogue, ctx.world.state);
   };
 
   const setMenu = (open: boolean) => {

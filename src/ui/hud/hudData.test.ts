@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadFixture } from '../../app/fixtures';
 import { createWorld } from '../../core/world';
-import { NEUTRAL_INPUT } from '../../core/types';
+import { NEUTRAL_INPUT, PHYSICS_DT, type SimEvent } from '../../core/types';
 import { PART_CATALOGUE } from '../../data/parts';
 import { HALDEN_SYSTEM } from '../../data/system';
 import { NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../../core/world';
@@ -123,6 +123,29 @@ describe('eventMessage', () => {
     expect(eventMessage(held, 'v1', sys, cat)).toBe('Time warp held at 4×: in the atmosphere');
     expect(warpMessage(0, NODE_WARP_REASON)).toBe(`Time warp reduced to 1×: ${NODE_WARP_REASON}`);
     expect(warpMessage(5, 'player')).toBe('Time warp 50×');
+  });
+});
+
+describe('liftoff message (Wave 4, S13 item 8)', () => {
+  const liftoffs = (events: SimEvent[], state: Parameters<typeof eventMessage>[4]) =>
+    events.map((e) => eventMessage(e, 'v1', sys, cat, state)).filter((t) => t === 'Liftoff. Synergy achieved.');
+
+  it('is said when an engine lifts the vessel off', () => {
+    const world = createWorld(sys, cat, loadFixture('pad', sys, cat));
+    const events = world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true, throttleSet: 1 });
+    expect(events).toContainEqual(expect.objectContaining({ type: 'situationChanged', from: 'landed', to: 'flight' }));
+    expect(liftoffs(events, world.state)).toHaveLength(1);
+  });
+
+  it('is not said when the ground lets go without an engine burning (legs, a decoupler)', () => {
+    const world = createWorld(sys, cat, loadFixture('pad', sys, cat));
+    const v = world.state.vessels[0];
+    v.nextStage = 1; // the decoupler and upper engine, throttle at zero
+    const events = world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true });
+    expect(events).toContainEqual(expect.objectContaining({ type: 'situationChanged', from: 'landed', to: 'flight' }));
+    expect(liftoffs(events, world.state)).toEqual([]);
+    // Without the state (older callers) it is still said.
+    expect(liftoffs(events, undefined)).toHaveLength(1);
   });
 });
 
