@@ -4,7 +4,7 @@ import type { GameContext, Scene, SceneMount } from '../../app/scene';
 import { altitudeAt } from '../../core/bodies/surface';
 import type { SimEvent, VesselState } from '../../core/types';
 import { vesselBounds } from '../../core/vessel/massProps';
-import { Camera, MAX_PPM, screenRotation } from '../../render/camera';
+import { Camera, MAX_PPM, screenRotation, STAR_UP_OFFSET } from '../../render/camera';
 import { PlanetRenderer } from '../../render/flight/planet';
 import { SkyRenderer, skyBrightness, skyZoomFade } from '../../render/flight/sky';
 import { VesselRenderer } from '../../render/flight/vessels';
@@ -325,6 +325,7 @@ export function createScene(): Scene {
 
       // Follow the active vessel's centre of mass. Snap (no easing) when it changes.
       const followKey = `${v.id}@${body.id}`;
+      camera.upOffset = body.parent === null ? STAR_UP_OFFSET : 0;
       if (followKey !== followed) {
         followed = followKey;
         camera.width = width;
