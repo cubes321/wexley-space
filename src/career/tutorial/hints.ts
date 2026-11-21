@@ -219,6 +219,8 @@ export function stepTutorial(t: TutorialState, f: HintFacts): boolean {
     t.showing = null;
     return was !== null;
   }
+  // The title screen (and no scene yet) is neutral: a reload through "Continue" keeps the memo.
+  if (f.scene === null || f.scene === 'start') return false;
   const before = t.showing;
   const cur = hintById(t.showing);
   if (cur && (!cur.scenes.includes(f.scene ?? '') || cur.until?.(f))) finish(t, cur.id);

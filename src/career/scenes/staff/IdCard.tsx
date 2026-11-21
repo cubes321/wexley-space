@@ -13,7 +13,7 @@ export const STAFF_CSS = `
 .wxs-card[data-status='assigned'] { border-top-color: #6fb3ff; }
 .wxs-card[data-status='lost'] { border-top-color: #777; }
 .wxs-photo { grid-row: 1 / span 3; border-radius: 3px; overflow: hidden; align-self: start; line-height: 0; border: 1px solid rgba(0,0,0,0.35); }
-.wxs-name { font-weight: 700; font-size: 14px; line-height: 1.2; }
+.wxs-name { font-weight: 700; font-size: 14px; line-height: 1.2; padding-right: 46px; }
 .wxs-title { font-size: 11.5px; color: var(--wx-dim); line-height: 1.25; }
 .wxs-badges { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
 .wxs-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; padding: 2px 6px; border-radius: 3px; background: rgba(255,255,255,0.08); color: var(--wx-ink); }

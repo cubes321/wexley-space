@@ -126,6 +126,7 @@ describe('onboarding hints: triggers', () => {
     expect(t.done).toEqual(['pad-launch', 'ascent-turn']);
     const u = newTutorialState();
     expect(run(u, hub())).toBe('hub-contracts');
+    expect(run(u, hub({ scene: 'start' }))).toBe('hub-contracts'); // the title screen is neutral
     expect(run(u, hub({ scene: 'tracking' }))).toBeNull();
     expect(u.done).toEqual(['hub-contracts']);
   });
