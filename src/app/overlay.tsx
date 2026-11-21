@@ -77,7 +77,7 @@ export const CAREER_OVERLAY_CSS = `
 .wxa-hintcard .wxa-kicker { color: #8fc3ff; font-size: 9.5px; margin-bottom: 2px; }
 .wxa-hintcard h3 { margin: 0 0 3px; font-size: 13.5px; }
 .wxa-hintcard p { margin: 0; }
-.wxa-hintcard .wxa-hint-actions { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.wxa-hintcard .wxa-hint-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 6px; }
 .wxa-hintcard button { font: 600 11.5px/1 system-ui, 'Segoe UI', sans-serif; cursor: pointer; border-radius: 3px; padding: 5px 9px; }
 .wxa-hintcard .wxa-hint-ok { background: #6fb3ff; color: #12161e; border: 1px solid #6fb3ff; }
 .wxa-hintcard .wxa-hint-off { background: none; border: none; color: var(--wx-dim); text-decoration: underline; padding: 5px 0; }
@@ -87,9 +87,10 @@ export const CAREER_OVERLAY_CSS = `
 type Box = { left: number; top: number; right: number; bottom: number };
 
 /**
- * Rectangles of the scene's HUD panels (`[data-scene=…] <selector>`), re-measured every animation
- * frame and handed back only when they change. The HUD belongs to the flight and map scenes, so
- * the app looks at it rather than reaching into it: the overlay places itself around the panels.
+ * Rectangles of the scene's HUD panels (`[data-scene=…] <selector>`; a `doc:` prefix looks in the
+ * whole page), re-measured every animation frame and handed back only when they change. The HUD
+ * belongs to the flight and map scenes, so the app looks at it rather than reaching into it: the
+ * overlay places itself around the panels.
  */
 function useHudBoxes(scene: SceneName | null, selectors: string[]): Record<string, Box | null> {
   const [boxes, setBoxes] = useState<Record<string, Box | null>>({});
@@ -100,7 +101,7 @@ function useHudBoxes(scene: SceneName | null, selectors: string[]): Record<strin
     const tick = () => {
       const out: Record<string, Box | null> = {};
       for (const s of selectors) {
-        const el = scene ? document.querySelector(`[data-scene="${scene}"] ${s}`) : null;
+        const el = !scene ? null : s.startsWith('doc:') ? document.querySelector(s.slice(4)) : document.querySelector(`[data-scene="${scene}"] ${s}`);
         const r = el && getComputedStyle(el).display !== 'none' ? el.getBoundingClientRect() : null;
         out[s] = r && r.width > 0 ? { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) } : null;
       }
@@ -117,8 +118,12 @@ function useHudBoxes(scene: SceneName | null, selectors: string[]): Record<strin
   return boxes;
 }
 
-/** HUD panels an onboarding card keeps clear of: top-left readouts, bottom-left key help, the navball. */
-const HINT_AVOID = ['.wx-telemetry', '.wx-keys', '.wx-instruments'];
+/**
+ * What an onboarding card keeps clear of: the top-left readouts, the bottom-left key help, the
+ * navball, the flight scene's own recover prompt (`.wxa-hint`); and it hides under any dialog
+ * (`.wxa-backdrop`: the Esc menu, the incident report, the post-flight memo, the launch prompts).
+ */
+const HINT_AVOID = ['.wx-telemetry', '.wx-keys', '.wx-instruments', '.wxa-hint', 'doc:.wxa-backdrop'];
 
 /**
  * Where an onboarding card sits over the flight and map scenes: bottom left, above the key help
@@ -131,9 +136,12 @@ function hintPlace(b: Record<string, Box | null>): Record<string, string> {
   const bottom = keys ? h - keys.top + 8 : 12;
   const navLeft = b['.wx-instruments']?.left ?? window.innerWidth / 2 - 86;
   const teleBottom = b['.wx-telemetry']?.bottom ?? 0;
-  const width = Math.max(220, Math.min(300, navLeft - 12 - 12));
+  let width = Math.max(180, Math.min(300, navLeft - 12 - 12));
+  // The recover prompt is centred 150 px up and can be wide: stay left of it.
+  const prompt = b['.wxa-hint'];
+  if (prompt && prompt.left < 12 + width + 8) width = Math.max(160, prompt.left - 12 - 10);
   const maxHeight = Math.max(140, h - bottom - teleBottom - 10);
-  return { left: '12px', bottom: `${bottom}px`, width: `${width}px`, maxHeight: `${maxHeight}px`, overflowY: 'auto' };
+  return { left: '12px', bottom: `${bottom}px`, width: `${width}px`, maxHeight: `${maxHeight}px`, overflowY: 'auto', ...(width < 240 ? { fontSize: '11.5px', lineHeight: '1.3' } : {}) };
 }
 
 /** Keep keyboard focus off the card, so Space still stages and never "clicks" it. */
@@ -148,7 +156,7 @@ export function HintCard({ session, scene, inline = false }: { session: GameSess
   const floating = !inline && (scene === 'flight' || scene === 'map');
   const boxes = useHudBoxes(floating && hint ? scene : null, HINT_AVOID);
   const place = inline ? { position: 'static', width: 'auto', marginBottom: '12px' } : floating ? hintPlace(boxes) : undefined;
-  if (!hint || !place) return null;
+  if (!hint || !place || (floating && boxes['doc:.wxa-backdrop'])) return null;
   return (
     <div class="wxa">
       <style>{APP_CSS + CAREER_OVERLAY_CSS}</style>
@@ -177,12 +185,12 @@ export function HintCard({ session, scene, inline = false }: { session: GameSess
  */
 export function FundsChip({ session }: { session: GameSession }) {
   void session.revision.value;
-  const boxes = useHudBoxes('flight', ['.wx-top-card', '.wxa-backdrop']);
+  const boxes = useHudBoxes('flight', ['.wx-top-card', 'doc:.wxa-backdrop']);
   const clock = boxes['.wx-top-card'];
   const left = clock ? `${clock.right + 8}px` : 'calc(50% + 116px)';
   const c = session.career;
-  // Out of the way while the flight scene has a dialog up (its menu, the incident report).
-  if (!c || boxes['.wxa-backdrop']) return null;
+  // Out of the way while a dialog is up (the Esc menu, the incident report, the post-flight memo).
+  if (!c || boxes['doc:.wxa-backdrop']) return null;
   return (
     <div class="wxa">
       <style>{APP_CSS + CAREER_OVERLAY_CSS}</style>

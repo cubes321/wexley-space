@@ -87,7 +87,8 @@ export interface Hint {
 export const ORBIT_MILESTONE = 'm-orbit';
 export const RETURN_MILESTONE = 'm-return';
 
-const HUB_SCENES = ['hub', 'missions', 'staff'];
+/** The hub's memos stay up through the other buildings (they are drawn only at the hub itself). */
+const HUB_SCENES = ['hub', 'missions', 'staff', 'research', 'tracking', 'builder'];
 const FLIGHT_SCENES = ['flight', 'map'];
 
 const inFlight = (f: HintFacts): f is HintFacts & { vessel: VesselFacts } => f.scene === 'flight' && f.vessel !== null && f.vessel.home;
@@ -223,7 +224,8 @@ export function stepTutorial(t: TutorialState, f: HintFacts): boolean {
   if (f.scene === null || f.scene === 'start') return false;
   const before = t.showing;
   const cur = hintById(t.showing);
-  if (cur && (!cur.scenes.includes(f.scene ?? '') || cur.until?.(f))) finish(t, cur.id);
+  // Retired: its scene was left, the vessel it was about is gone (a crash), or it has served.
+  if (cur && (!cur.scenes.includes(f.scene ?? '') || (cur.chain !== 'hub' && !f.vessel) || cur.until?.(f))) finish(t, cur.id);
   if (t.showing === null) {
     const done = new Set(t.done);
     const next = HINTS.find((h) => !done.has(h.id) && (!h.after || done.has(h.after)) && h.when(f));

@@ -165,11 +165,11 @@ export class GameSession {
   }
 
   /** The career loses a vessel: remember who was aboard for the memo, then tell the career. */
-  private loseVessel(id: VesselId): void {
+  private loseVessel(id: VesselId, ut: number): void {
     if (!this.career) return;
     const aboard = this.crewAboard(id);
     if (aboard.length) this.lostCrew.set(id, aboard);
-    this.toast(career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx));
+    this.toast(career.vesselLost(this.career, id, ut, this.careerCtx));
   }
 
   /** Show career notices as toasts. */
@@ -617,7 +617,7 @@ export class GameSession {
     let changed = false;
     if (this.career) this.careerEvents.push(...events);
     for (const e of events) {
-      if (e.type === 'vesselRemoved' && this.career) this.loseVessel(e.vesselId);
+      if (e.type === 'vesselRemoved' && this.career) this.loseVessel(e.vesselId, e.ut);
       if (e.type === 'vesselRemoved' && this.crewed.has(e.vesselId)) {
         this.crewed.delete(e.vesselId);
         if (this.programme) this.programme.stats.vesselsLost++;
@@ -695,7 +695,7 @@ export class GameSession {
     const walkHome = !!v && v.situation === 'landed' && v.parentBodyId === this.home;
     if (!terminateVessel(this.world, id)) return false;
     if (this.career && walkHome) this.toast(crewHooks.standDown(this.career, id));
-    this.loseVessel(id);
+    this.loseVessel(id, this.world.state.ut);
     if (this.programme) this.programme.stats.vesselsTerminated++;
     this.crewed.delete(id);
     if (this.record?.vesselId === id) this.clearFlight();

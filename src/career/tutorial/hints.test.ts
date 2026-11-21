@@ -64,7 +64,7 @@ describe('onboarding hints: triggers', () => {
     note(hub({ scene: 'missions' }));
     note(hub({ scene: 'missions', contractsSigned: 2 })); // signed: hub-contracts done
     note(hub({ contractsSigned: 2 }));
-    note(hub({ scene: 'builder', contractsSigned: 2 })); // left for the builder: retired
+    note(hub({ scene: 'builder', contractsSigned: 2 })); // in the builder: still up (drawn only at the hub)
     note(flight({}));
     note(flight({ staged: true })); // lit: pad-launch done
     note(flight(ASCENT.climbing));
@@ -127,8 +127,14 @@ describe('onboarding hints: triggers', () => {
     const u = newTutorialState();
     expect(run(u, hub())).toBe('hub-contracts');
     expect(run(u, hub({ scene: 'start' }))).toBe('hub-contracts'); // the title screen is neutral
-    expect(run(u, hub({ scene: 'tracking' }))).toBeNull();
+    expect(run(u, hub({ scene: 'builder' }))).toBe('hub-contracts'); // the other buildings keep it
+    expect(run(u, hub({ scene: 'flight' }))).toBeNull();
     expect(u.done).toEqual(['hub-contracts']);
+    // A crash while a flight memo is up retires it (the incident report takes over).
+    const w = newTutorialState();
+    expect(run(w, flight(ASCENT.climbing))).toBe('ascent-turn');
+    expect(run(w, { ...flight({}), vessel: null })).toBeNull();
+    expect(w.done).toContain('ascent-turn');
   });
 });
 
