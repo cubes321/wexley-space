@@ -116,4 +116,28 @@ describe('programme saves (format version 2)', () => {
     expect(s.programme.stats.bodiesVisited).toEqual([HOME, 'pip']);
     expect(s.programme.stats.maxAltitude).toBe(0);
   });
+
+  it('carries a career programme and its career data through a round trip (Wave 4)', () => {
+    const meta = newProgrammeMeta('Wexley Career', HOME, 'career');
+    const career = { version: 1, funds: 12_345, anything: ['opaque', { here: true }] };
+    const save = makeProgrammeSave(busyWorld().state, meta, 'Career', null, career);
+    const back = programmeFromText(programmeToText(save), HOME, CHECK);
+    expect(back.programme.mode).toBe('career');
+    expect(back.career).toEqual(career);
+    expect(back).toEqual(save);
+    career.funds = 0; // the save shares nothing with its arguments
+    expect((back.career as { funds: number }).funds).toBe(12_345);
+  });
+
+  it('loads a version-2 save from before Wave 4 (no mode, no career) as a sandbox programme', () => {
+    const x = JSON.parse(programmeToText(makeProgrammeSave(busyWorld().state, newProgrammeMeta('Old', HOME), 'ok'))) as Record<string, unknown>;
+    delete (x.programme as Record<string, unknown>).mode;
+    delete x.career;
+    const s = migrateSave(x, HOME, CHECK);
+    expect(s.programme.mode).toBe('sandbox');
+    expect(s.career).toBeNull();
+    // A sandbox programme never carries career data, whatever the file says.
+    x.career = { funds: 1e9 };
+    expect(migrateSave(x, HOME, CHECK).career).toBeNull();
+  });
 });

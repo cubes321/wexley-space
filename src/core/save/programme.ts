@@ -8,13 +8,19 @@ import { cloneState, isObject, SaveError, SAVE_VERSION, validateWorld, type Save
  *     format: 'wexley-programme',
  *     version: 2,
  *     label: 'Autosave · In orbit: Intern One · 21/11/2026, 10:12',   // free text from the app
- *     programme: { name, stats },                                       // see ProgrammeStats
+ *     programme: { name, mode, stats },                                 // see ProgrammeStats
  *     world: WorldState,                                                // every vessel, ut, warp
- *     app: { ... } | null                                               // app-owned, opaque here
+ *     app: { ... } | null,                                              // app-owned, opaque here
+ *     career: { ... } | null                                            // career-owned (Wave 4, S12)
  *   }
  *
  * `app` carries what the app needs to resume exactly where it was (the revert snapshots and the
  * record of the current flight). The core never looks inside it.
+ *
+ * `programme.mode` is 'sandbox' or 'career' (Wave 4, S12). `career` is the career state for a
+ * career programme (validated by `src/career`'s `readCareer`, never here) and null for sandbox.
+ * Both were added without a version bump: a version-2 save from before Wave 4 has neither and
+ * loads as a sandbox programme.
  *
  * Migration: a version-1 save (`{ version: 1, label, world }`, written by Wave 2's quicksave and
  * pad autosave) becomes a version-2 programme with a default name and statistics inferred from
@@ -44,8 +50,13 @@ export interface ProgrammeStats {
   maxAltitude: number;
 }
 
+/** Sandbox: everything free and unlocked. Career: funds, contracts, tech (see `src/career`). */
+export type ProgrammeMode = 'sandbox' | 'career';
+
 export interface ProgrammeMeta {
   name: string;
+  /** Absent in saves from before Wave 4: sandbox. */
+  mode: ProgrammeMode;
   stats: ProgrammeStats;
 }
 
@@ -57,6 +68,8 @@ export interface ProgrammeSave {
   world: WorldState;
   /** App-owned resume data; null when there is none. */
   app: unknown;
+  /** Career state (owned and validated by `src/career`); null for a sandbox programme. */
+  career: unknown;
 }
 
 export function emptyStats(homeBodyId: BodyId): ProgrammeStats {
@@ -72,14 +85,14 @@ export function emptyStats(homeBodyId: BodyId): ProgrammeStats {
   };
 }
 
-export function newProgrammeMeta(name: string, homeBodyId: BodyId): ProgrammeMeta {
-  return { name: name.trim() || DEFAULT_PROGRAMME_NAME, stats: emptyStats(homeBodyId) };
+export function newProgrammeMeta(name: string, homeBodyId: BodyId, mode: ProgrammeMode = 'sandbox'): ProgrammeMeta {
+  return { name: name.trim() || DEFAULT_PROGRAMME_NAME, mode, stats: emptyStats(homeBodyId) };
 }
 
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 /** Snapshot the programme. Shares nothing with the arguments. */
-export function makeProgrammeSave(state: WorldState, programme: ProgrammeMeta, label: string, app: unknown = null): ProgrammeSave {
+export function makeProgrammeSave(state: WorldState, programme: ProgrammeMeta, label: string, app: unknown = null, career: unknown = null): ProgrammeSave {
   return {
     format: PROGRAMME_FORMAT,
     version: PROGRAMME_VERSION,
@@ -87,6 +100,7 @@ export function makeProgrammeSave(state: WorldState, programme: ProgrammeMeta, l
     programme: copy(programme),
     world: cloneState(state),
     app: app === undefined ? null : copy(app),
+    career: career === undefined || career === null ? null : copy(career),
   };
 }
 
@@ -145,9 +159,10 @@ export function migrateSave(raw: unknown, homeBodyId: BodyId, check?: SaveCheck)
       format: PROGRAMME_FORMAT,
       version: PROGRAMME_VERSION,
       label: label ? `${label} (migrated)` : 'Migrated save',
-      programme: { name: DEFAULT_PROGRAMME_NAME, stats: inferStats(world, homeBodyId, check?.catalogue) },
+      programme: { name: DEFAULT_PROGRAMME_NAME, mode: 'sandbox', stats: inferStats(world, homeBodyId, check?.catalogue) },
       world,
       app: null,
+      career: null,
     };
   }
   if (version !== PROGRAMME_VERSION) throw new SaveError(`Unsupported save version ${version}.`);
@@ -155,13 +170,17 @@ export function migrateSave(raw: unknown, homeBodyId: BodyId, check?: SaveCheck)
   const world = validateWorld(raw.world, check);
   const p = isObject(raw.programme) ? raw.programme : {};
   const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : DEFAULT_PROGRAMME_NAME;
+  // A career programme keeps its career data whatever shape it is in: `src/career` judges it
+  // (and refuses a damaged one) rather than this file quietly turning it into a sandbox.
+  const mode: ProgrammeMode = p.mode === 'career' ? 'career' : 'sandbox';
   return {
     format: PROGRAMME_FORMAT,
     version: PROGRAMME_VERSION,
     label,
-    programme: { name, stats: readStats(p.stats, homeBodyId, check) },
+    programme: { name, mode, stats: readStats(p.stats, homeBodyId, check) },
     world,
     app: raw.app === undefined ? null : copy(raw.app),
+    career: mode === 'career' && raw.career !== undefined ? copy(raw.career) : null,
   };
 }
 
