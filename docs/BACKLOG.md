@@ -20,6 +20,8 @@ Not yet verified by anyone: hand-flown keyboard play; a landing on Pip flown in 
 - "Skin temperature and Q monitor": the flight HUD shows dynamic pressure and an estimated nose
   skin temperature while in an atmosphere (`src/core/flight/aerothermal.ts`). Display only:
   heat does not damage anything yet. A heating/damage model would build on the same function.
+- **Decided: re-entry heat damage is wanted eventually, not now.** When scheduled it needs a
+  per-part temperature limit, a heat-shield part, and a warning on the HUD before parts fail.
 
 ## Open items raised by the Wave 3 sessions and not yet done
 
