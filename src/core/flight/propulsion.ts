@@ -49,6 +49,16 @@ export function activeEngines(v: VesselState, catalogue: PartCatalogue): { part:
 }
 
 /**
+ * `PartState.burning` (S9): every engine part says whether it produced thrust in the last step.
+ * Cleared here at the start of each burn, set again for the engines that push.
+ */
+export function clearBurning(v: VesselState, catalogue: PartCatalogue): void {
+  for (const part of v.parts) {
+    if (part.burning || (part.burning === undefined && getPartDef(catalogue, part.defId).engine)) part.burning = false;
+  }
+}
+
+/**
  * Thrust the active engines would produce right now (no fuel is used). For lift-off checks.
  */
 export function peekThrust(v: VesselState, catalogue: PartCatalogue, pressureAtm: number): EngineBurn[] {
@@ -75,6 +85,7 @@ export function burnEngines(
   ut: number,
   events: SimEvent[],
 ): EngineBurn[] {
+  clearBurning(v, catalogue);
   const engines = activeEngines(v, catalogue);
   if (engines.length === 0) return [];
 
@@ -106,7 +117,10 @@ export function burnEngines(
         s.resources[kind] = left > EMPTY ? left : 0;
       }
     }
-    if (fraction > 0) out.push({ part, spec, thrust: engineThrust(spec, pressureAtm) * throttle * fraction });
+    if (fraction > 0) {
+      out.push({ part, spec, thrust: engineThrust(spec, pressureAtm) * throttle * fraction });
+      part.burning = true;
+    }
   }
 
   for (const { part, spec, sources, hadFuel } of plans) {

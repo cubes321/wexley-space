@@ -3,7 +3,17 @@ import type { Application } from 'pixi.js';
 import type { PartCatalogue, Vec2 } from '../../core/types';
 import { getPartDef, vesselBounds } from '../../core/vessel/massProps';
 import { buildVesselContainer } from '../../render/parts';
-import { mirrorAssembly, orientFor, partAt, stackTargets, type Assembly, type Design, type Snap } from './model';
+import {
+  mismatchedNodes,
+  mirrorAssembly,
+  orientFor,
+  partAt,
+  stackTargets,
+  type Assembly,
+  type Design,
+  type SizeMismatch,
+  type Snap,
+} from './model';
 import type { BuilderStore } from './store';
 
 /**
@@ -33,6 +43,10 @@ const COLOURS = {
   bad: 0xe0524f,
   node: 0x5fd08a,
   highlight: 0xf28c28,
+  mismatch: 0x8d96a6,
+  comLight: 0xf2f0ea,
+  comDark: 0x15181f,
+  cot: 0xf28c28,
 };
 
 export interface Workspace {
@@ -57,8 +71,15 @@ export function createWorkspace(app: Application, layer: Container, store: Build
   const overlay = new Graphics(); // highlight boxes and node markers, in metres
   const ghostLayer = new Container();
   const rulerLabels = new Container();
-  layer.addChild(grid, ground, rulerLabels, world);
-  world.addChild(ghostLayer, overlay);
+  const markers = new Graphics(); // centre of mass and centre of thrust, in metres
+  const hint = new Text({
+    text: '',
+    style: { fill: 0xff8a80, fontSize: 12, fontWeight: '600', fontFamily: 'system-ui, sans-serif', stroke: { color: 0x0b0e15, width: 4 } },
+  });
+  hint.anchor.set(0, 1);
+  hint.visible = false;
+  layer.addChild(grid, ground, rulerLabels, world, hint);
+  world.addChild(ghostLayer, overlay, markers);
 
   let rocket: Container | null = null;
   let drawnDesign: Design | null = null;
@@ -252,16 +273,24 @@ export function createWorkspace(app: Application, layer: Container, store: Build
     g.rect(pos.x - w / 2, -(pos.y + h / 2), w, h);
   };
 
-  const ghostPlacement = (): { snap: Snap | null; at: Vec2; ok: boolean; asm: Assembly } | null => {
+  const ghostPlacement = (): {
+    snap: Snap | null;
+    at: Vec2;
+    ok: boolean;
+    asm: Assembly;
+    mismatch: SizeMismatch | null;
+  } | null => {
     const asm = store.held.value;
     if (!asm || !pointer.inside) return null;
     const w = toWorld(pointer.x, pointer.y);
     if (store.design.value.parts.length === 0) {
       const ok = store.canStart();
-      return { snap: null, at: ok ? { x: 0, y: 0 } : w, ok, asm };
+      return { snap: null, at: ok ? { x: 0, y: 0 } : w, ok, asm, mismatch: null };
     }
     const snap = store.snapFor(w, snapDist());
-    return { snap, at: snap ? snap.pos : w, ok: !!snap, asm };
+    // Near a node it would fit but for its size: show it there, in red, with the reason.
+    const mismatch = snap ? null : store.mismatchFor(w, snapDist());
+    return { snap, at: snap ? snap.pos : (mismatch?.pos ?? w), ok: !!snap, asm, mismatch };
   };
 
   const drawGhost = () => {
@@ -284,6 +313,45 @@ export function createWorkspace(app: Application, layer: Container, store: Build
         .fill({ color: g.ok ? COLOURS.ok : COLOURS.bad, alpha: 0.18 })
         .stroke({ width: 2.5 / cam.ppm, color: g.ok ? COLOURS.ok : COLOURS.bad, alpha: 0.95 });
     }
+    if (g?.mismatch) {
+      const m = g.mismatch;
+      hint.text = `Wrong size: this part is ${m.partSize}, the node is ${m.nodeSize}. Fit an adapter.`;
+      // Centred above the pointer, kept in the gap between the two panels.
+      const vw = view().width;
+      const left = Math.min(PANEL_INSETS.left, vw * 0.3) + 8;
+      const right = vw - Math.min(PANEL_INSETS.right, vw * 0.35) - 8;
+      const x = Math.max(left, Math.min(pointer.x - hint.width / 2, right - hint.width));
+      hint.anchor.set(0, 1);
+      hint.position.set(x, Math.max(pointer.y - 28, PANEL_INSETS.top + 16));
+      hint.visible = true;
+    } else {
+      hint.visible = false;
+    }
+  };
+
+  /** Centre-of-mass marker (quartered disc) and the liftoff centre of thrust with its thrust line. */
+  const drawMarkers = () => {
+    markers.clear();
+    const report = store.report.value;
+    if (!report.com) return;
+    const r = 8 / cam.ppm;
+    const { x, y } = report.com;
+    markers.circle(x, -y, r).fill({ color: COLOURS.comLight }).stroke({ width: 1.5 / cam.ppm, color: COLOURS.comDark });
+    for (const a0 of [0, Math.PI]) {
+      markers.moveTo(x, -y).arc(x, -y, r, a0, a0 + Math.PI / 2).closePath().fill({ color: COLOURS.comDark });
+    }
+    const b = report.balance.find((s) => s.stage === 0) ?? report.balance[0];
+    if (!b) return;
+    const off = Math.abs(b.offset) > 0.05;
+    const colour = off ? COLOURS.bad : COLOURS.cot;
+    // The thrust line, drawn from the centre of thrust up past the centre of mass.
+    const top = Math.max(b.com.y, b.cot.y) + 1;
+    markers.moveTo(b.cot.x, -b.cot.y).lineTo(b.cot.x, -top).stroke({ width: 2 / cam.ppm, color: colour, alpha: 0.8 });
+    const s = 7 / cam.ppm;
+    markers
+      .poly([b.cot.x, -b.cot.y - s * 1.2, b.cot.x + s, -b.cot.y + s * 0.6, b.cot.x - s, -b.cot.y + s * 0.6], true)
+      .fill({ color: colour })
+      .stroke({ width: 1.5 / cam.ppm, color: COLOURS.comDark });
   };
 
   const drawOverlay = () => {
@@ -301,6 +369,9 @@ export function createWorkspace(app: Application, layer: Container, store: Build
         overlay.circle(parent.pos.x + node.pos.x, -(parent.pos.y + node.pos.y), r);
       }
       overlay.fill({ color: COLOURS.node, alpha: 0.85 });
+      // Free nodes of the wrong size: hollow, grey.
+      for (const n of mismatchedNodes(d, catalogue, held)) overlay.circle(n.x, -n.y, r);
+      overlay.stroke({ width: 1.5 / cam.ppm, color: COLOURS.mismatch, alpha: 0.9 });
     }
     // Hovered part (what a click would pick up) and parts highlighted from the staging list.
     const ids = new Set(store.highlight.value);
@@ -333,6 +404,7 @@ export function createWorkspace(app: Application, layer: Container, store: Build
     drawGrid();
     drawGround();
     drawOverlay();
+    drawMarkers();
     canvas.style.cursor = pan ? 'grabbing' : store.held.value ? 'copy' : 'default';
   };
 

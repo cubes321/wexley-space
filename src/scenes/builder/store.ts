@@ -21,6 +21,8 @@ import {
   newAssembly,
   pickUp,
   placeRoot,
+  sizeMismatchNear,
+  type SizeMismatch,
   removeStage,
   renameDesign,
   resetStaging,
@@ -29,7 +31,7 @@ import {
   type Design,
   type Snap,
 } from './model';
-import { designReport } from './report';
+import { designReport, readoutEnvironments } from './report';
 
 /**
  * The builder's live state, as Preact signals. The UI and the Pixi workspace read these; every
@@ -57,12 +59,15 @@ export function createBuilderStore(
   const savedNames = signal<string[]>(listDesigns(storage));
   /** Bumped when the workspace should re-frame the camera on the rocket. */
   const fitRequest = signal(0);
+  /** Where the per-stage readouts are worked out (S9): a body's surface, or 'vacuum'. */
+  const envs = readoutEnvironments(system);
+  const readoutEnv = signal<string>(envs[0]?.id ?? 'vacuum');
   const undoStack: Design[] = [];
   /** The design as it was before the held assembly was picked up off it (for cancel). */
   let pickedFrom: Design | null = null;
 
   const blueprint = computed(() => toBlueprint(design.value));
-  const report = computed(() => designReport(blueprint.value, catalogue, system));
+  const report = computed(() => designReport(blueprint.value, catalogue, system, readoutEnv.value));
 
   function initialDesign(): Design {
     try {
@@ -130,6 +135,8 @@ export function createBuilderStore(
     fitRequest,
     blueprint,
     report,
+    envs,
+    readoutEnv,
 
     // --- Parts ---------------------------------------------------------------------------------
     /** Take a fresh part from the palette (replacing anything held). */
@@ -162,6 +169,12 @@ export function createBuilderStore(
       const h = held.value;
       if (!h) return null;
       return findSnap(design.value, catalogue, h, point, maxDist, symmetry.value);
+    },
+    /** A stack node near `point` the held part would fit but for its size (for the ghost hint). */
+    mismatchFor(point: Vec2, maxDist: number): SizeMismatch | null {
+      const h = held.value;
+      if (!h) return null;
+      return sizeMismatchNear(design.value, catalogue, h, point, maxDist, symmetry.value);
     },
     /** Can the held assembly start the (empty) design? */
     canStart(): boolean {
@@ -208,6 +221,10 @@ export function createBuilderStore(
         message.value = null;
       });
       return true;
+    },
+    /** Choose where the per-stage readouts are worked out. */
+    setReadoutEnv(id: string): void {
+      if (envs.some((e) => e.id === id)) readoutEnv.value = id;
     },
     toggleSymmetry(): void {
       symmetry.value = !symmetry.value;

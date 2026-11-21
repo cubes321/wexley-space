@@ -15,7 +15,7 @@ const podM: PartDef = {
   category: 'command',
   dryMass: 2_600,
   size: { w: 2.0, h: 1.6 },
-  attachNodes: stackNodes(1.6),
+  attachNodes: stackNodes(1.6, 'M'),
   radialAttachable: false,
   acceptsRadial: false,
   resources: {},
@@ -88,7 +88,7 @@ const tankM6000: PartDef = {
   category: 'tank',
   dryMass: 700,
   size: { w: 2.0, h: 2.2 },
-  attachNodes: stackNodes(2.2),
+  attachNodes: stackNodes(2.2, 'M'),
   radialAttachable: false,
   acceptsRadial: true,
   resources: { liquid: 6_000 },
@@ -145,7 +145,7 @@ const engineLifter: PartDef = {
   category: 'engine',
   dryMass: 1_600,
   size: { w: 2.0, h: 2.0 },
-  attachNodes: stackNodes(2.0),
+  attachNodes: stackNodes(2.0, 'M'),
   radialAttachable: false,
   acceptsRadial: false,
   resources: {},
@@ -239,7 +239,7 @@ const decouplerM: PartDef = {
   category: 'decoupler',
   dryMass: 200,
   size: { w: 2.0, h: 0.5 },
-  attachNodes: stackNodes(0.5),
+  attachNodes: stackNodes(0.5, 'M'),
   radialAttachable: false,
   acceptsRadial: false,
   resources: {},
@@ -261,7 +261,7 @@ const noseCone: PartDef = {
   category: 'aero',
   dryMass: 60,
   size: { w: 1.2, h: 1.0 },
-  attachNodes: [{ id: 'bottom', pos: { x: 0, y: -0.5 } }],
+  attachNodes: [{ id: 'bottom', pos: { x: 0, y: -0.5 }, size: 'S' }],
   radialAttachable: false,
   acceptsRadial: false,
   resources: {},
@@ -285,7 +285,8 @@ const noseCone: PartDef = {
 const legs: PartDef = {
   id: 'legs-s',
   name: 'Soft Landing Assurance Leg',
-  description: 'Guarantees a soft landing for the vessel, if not for its staff. Fit in pairs, low down.',
+  description:
+    'Guarantees a soft landing for the vessel, if not for its staff. Fit in pairs, low down; deploys when staged.',
   category: 'landing',
   dryMass: 60,
   size: { w: 0.4, h: 2.4 },
@@ -293,15 +294,28 @@ const legs: PartDef = {
   radialAttachable: true,
   acceptsRadial: false,
   resources: {},
-  crashTolerance: 20,
+  // Stowed it is a folded strut; deployed it takes landingLeg.maxTouchdownSpeed (S9).
+  crashTolerance: 8,
   cdA: 0.1,
+  landingLeg: {
+    maxTouchdownSpeed: 12,
+    deployTime: 1.5,
+    hinge: { x: 0.02, y: -0.95 },
+    deployAngle: 2.6,
+    foot: { x: 0.02, y: 0.6 },
+    footHalfWidth: 0.16,
+    strutPolys: 2,
+  },
   shape: {
-    // Left-side leg: housing against the parent at x = +0.2, strut down and out to a foot.
+    // Left-side leg: housing against the parent at x = +0.2; the strut is folded up beside it with
+    // its foot at the top, and swings down and out about the hinge when deployed.
     polys: [
-      { points: rect(0.16, 1.4, 0.12, 0.4), fill: PALETTE.steel },
-      { points: [0.2, -0.2, 0.12, -0.35, -0.16, -1.1, -0.06, -1.1], fill: PALETTE.charcoal },
-      { points: rect(0.34, 0.1, -0.03, -1.15), fill: PALETTE.orange },
-      { points: rect(0.16, 0.12, 0.12, 1.12), fill: PALETTE.orange },
+      { points: rect(0.14, 2.3, 0.13, 0), fill: PALETTE.steel },
+      { points: rect(0.14, 0.12, 0.13, 1.08), fill: PALETTE.orange },
+      { points: disc(0.07, 0.02, -0.95, 8), fill: PALETTE.charcoal },
+      // Strut (swings) and foot pad (moves with the foot, stays level).
+      { points: rect(0.08, 1.55, 0.02, -0.175), fill: PALETTE.charcoal },
+      { points: rect(0.32, 0.08, 0.02, 0.6), fill: PALETTE.orange },
     ],
   },
 };
@@ -338,7 +352,7 @@ const adapter: PartDef = {
   category: 'structural',
   dryMass: 120,
   size: { w: 2.0, h: 0.8 },
-  attachNodes: stackNodes(0.8),
+  attachNodes: stackNodes(0.8, 'S', 'M'),
   radialAttachable: false,
   acceptsRadial: false,
   resources: {},

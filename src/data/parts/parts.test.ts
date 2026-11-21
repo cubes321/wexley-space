@@ -69,6 +69,20 @@ describe('parts catalogue', () => {
       }
     });
 
+    it('gives every stack node a size (S9)', () => {
+      for (const n of def.attachNodes) expect(['S', 'M']).toContain(n.size);
+    });
+
+    it('has a usable landing-leg spec if it is a leg (S9)', () => {
+      const leg = def.landingLeg;
+      if (!leg) return;
+      expect(def.category).toBe('landing');
+      expect(leg.maxTouchdownSpeed).toBeGreaterThan(def.crashTolerance);
+      expect(leg.deployTime).toBeGreaterThan(0);
+      expect(leg.strutPolys).toBeGreaterThanOrEqual(1);
+      expect(leg.strutPolys).toBeLessThan(def.shape.polys.length);
+    });
+
     it('can be attached somehow', () => {
       if (def.category === 'command') {
         expect(def.attachNodes.length).toBeGreaterThan(0);

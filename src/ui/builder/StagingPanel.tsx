@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { stageEntries } from '../../scenes/builder/model';
 import type { BuilderStore } from '../../scenes/builder/store';
-import { fmtKg, fmtMs, fmtTime, fmtTwr } from './format';
+import { fmtKg, fmtM, fmtMs, fmtTime, fmtTwr } from './format';
 import { PartIcon } from './PartIcon';
 
 /**
@@ -17,6 +17,7 @@ export function StagingPanel(props: { store: BuilderStore }) {
   const [dragOver, setDragOver] = useState<number | null>(null);
 
   const order = rows.map((_, i) => i).reverse();
+  const envShort = report.env.id === 'vacuum' ? 'vac (g ' + report.env.gravity.toFixed(1) + ')' : `at ${report.env.label}`;
   const onDrop = (k: number) => (e: DragEvent) => {
     e.preventDefault();
     setDragOver(null);
@@ -37,8 +38,28 @@ export function StagingPanel(props: { store: BuilderStore }) {
             {report.rows[0] ? fmtTwr(report.rows[0].sl.twr) : '–'}
           </b>
         </div>
-        <div><span>Parts</span><b>{report.partCount}</b></div>
-        <div><span>Stages</span><b>{report.rows.length}</b></div>
+        <div><span>Parts</span><b data-readout="parts">{report.partCount}</b></div>
+        <div><span>Height</span><b data-readout="height">{fmtM(report.height)}</b></div>
+      </div>
+      <div class="wxb-env">
+        <label for="wxb-env">Stage figures at</label>
+        <select
+          id="wxb-env"
+          data-readout="env"
+          value={report.env.id}
+          onChange={(e) => store.setReadoutEnv((e.target as HTMLSelectElement).value)}
+        >
+          {store.envs.map((env) => (
+            <option key={env.id} value={env.id}>
+              {env.id === 'vacuum' ? 'Vacuum' : `${env.label} surface`}
+            </option>
+          ))}
+        </select>
+        <b data-readout="dv-at" title={`Total Δv at ${report.env.label}`}>{fmtMs(report.totalDeltaVAt)}</b>
+      </div>
+      <div class="wxb-legend">
+        <span class="wxb-key wxb-key-com" /> centre of mass
+        <span class="wxb-key wxb-key-cot" /> centre of thrust (liftoff)
       </div>
       {(report.errors.length > 0 || report.warnings.length > 0) && (
         <ul class="wxb-warnings" data-readout="warnings">
@@ -88,13 +109,14 @@ export function StagingPanel(props: { store: BuilderStore }) {
                   ×
                 </button>
               </div>
-              {stat && stat.vac.thrustVac > 0 && (
+              {stat && stat.at.thrustVac > 0 && (
                 <div class="wxb-stage-stats" data-stage-stats={k}>
-                  Δv {fmtMs(stat.vac.deltaVVac)} vac / {fmtMs(stat.sl.deltaVAtPressure)} SL
+                  Δv {fmtMs(stat.at.deltaVAtPressure)} {envShort} / {fmtMs(stat.vac.deltaVVac)} vac
                   <br />
-                  TWR {fmtTwr(stat.sl.twr)} SL / {fmtTwr(stat.vac.twr)} vac · burn {fmtTime(stat.vac.burnTime)}
+                  TWR <span class={stat.at.twr < 1 ? 'wxb-bad' : ''}>{fmtTwr(stat.at.twr)}</span> {envShort} · burn{' '}
+                  {fmtTime(stat.at.burnTime)}
                   <br />
-                  {fmtKg(stat.sl.startMass)} → {fmtKg(stat.sl.endMass)}
+                  {fmtKg(stat.at.startMass)} → {fmtKg(stat.at.endMass)}
                 </div>
               )}
               {rows[k].length === 0 && <div class="wxb-empty">Empty stage. Drag parts here.</div>}

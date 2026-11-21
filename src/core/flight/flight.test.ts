@@ -13,6 +13,8 @@ import { vesselFromBlueprint } from '../vessel/fromBlueprint';
 import { engineMassFlow, stageStats, vesselMassProps } from '../vessel/massProps';
 import { createWorld } from '../world';
 import { burnEngines } from './propulsion';
+import { partCdA } from './aero';
+import { PARACHUTE_DEPLOY_TIME } from './constants';
 import { stepFlight } from './integrate';
 import { placeOnSurface } from '../vessel/surfacePlacement';
 import {
@@ -115,6 +117,77 @@ describe('propulsion', () => {
     expect(fuel('tank-l1')).toBeLessThan(2000);
     expect(fuel('tank-l1')).toBeCloseTo(fuel('tank-l2'), 9);
     expect(fuel('tank-l2')).toBeCloseTo(fuel('tank-l3'), 9);
+  });
+});
+
+describe('engine burning flag (S9)', () => {
+  it('marks exactly the engines that produced thrust this step', () => {
+    const world = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
+    world.spawnOnPad(STARTER_ROCKET);
+    world.step(PHYSICS_DT, input({ throttleSet: 1, stage: true }));
+    const flag = (id: string) => activeVessel(world)!.parts.find((p) => p.id === id)!.burning;
+    expect(flag('engine-l')).toBe(true);
+    expect(flag('engine-u')).toBe(false);
+    expect(activeVessel(world)!.parts.find((p) => p.id === 'pod')!.burning).toBeUndefined();
+    world.step(PHYSICS_DT, input({ throttleSet: 0 }));
+    expect(flag('engine-l')).toBe(false);
+  });
+
+  it('clears the flag when the engine flames out', () => {
+    const v = upperStage();
+    v.parts.find((p) => p.id === 'engine-u')!.active = true;
+    v.throttle = 1;
+    for (const p of v.parts) if (p.resources.liquid) p.resources.liquid = 1;
+    const events: SimEvent[] = [];
+    burnEngines(v, PART_CATALOGUE, 0, 0.5, 0, events);
+    expect(v.parts.find((p) => p.id === 'engine-u')!.burning).toBe(true);
+    burnEngines(v, PART_CATALOGUE, 0, 0.5, 0.5, events);
+    expect(v.parts.find((p) => p.id === 'engine-u')!.burning).toBe(false);
+  });
+});
+
+describe('parachutes open gradually (S9)', () => {
+  it('a staged parachute unfurls over PARACHUTE_DEPLOY_TIME, its drag growing with it', () => {
+    const v = upperStage();
+    dropAboveLaunchSite(v, 3000);
+    const down = normalize(v.pos);
+    v.vel = { x: v.vel.x - down.x * 150, y: v.vel.y - down.y * 150 };
+    const world = worldWith(HALDEN_SYSTEM, v);
+    world.step(PHYSICS_DT, input({ stage: true }));
+    const chute = () => activeVessel(world)!.parts.find((p) => p.id === 'chute')!;
+    const full = PART_CATALOGUE['chute-s'].parachute!.deployedCdA;
+    expect(chute().active).toBe(true);
+    expect(chute().deploy).toBeCloseTo(PHYSICS_DT / PARACHUTE_DEPLOY_TIME, 9);
+    expect(partCdA(PART_CATALOGUE, chute())).toBeLessThan(0.01 * full);
+    for (let i = 1; i < (PARACHUTE_DEPLOY_TIME / 2) * 60; i++) world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(chute().deploy).toBeCloseTo(0.5, 6);
+    const half = partCdA(PART_CATALOGUE, chute());
+    expect(half).toBeGreaterThan(0.2 * full);
+    expect(half).toBeLessThan(0.3 * full);
+    for (let i = 0; i < PARACHUTE_DEPLOY_TIME * 60; i++) world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(chute().deploy).toBe(1);
+    expect(partCdA(PART_CATALOGUE, chute())).toBe(full);
+  });
+
+  it('the drogue survives a speed that tears the main chute off, with a fraction of its drag', () => {
+    const drogue = PART_CATALOGUE['chute-drogue'].parachute!;
+    const main = PART_CATALOGUE['chute-s'].parachute!;
+    expect(drogue.maxSafeSpeed).toBeGreaterThan(2 * main.maxSafeSpeed);
+    expect(drogue.deployedCdA).toBeLessThan(0.1 * main.deployedCdA);
+    const fly = (defId: string) => {
+      const v = upperStage();
+      v.parts.find((p) => p.id === 'chute')!.defId = defId;
+      v.parts.find((p) => p.id === 'chute')!.active = true;
+      dropAboveLaunchSite(v, 12_000);
+      const down = normalize(v.pos);
+      v.vel = { x: v.vel.x - down.x * 600, y: v.vel.y - down.y * 600 };
+      const world = worldWith(HALDEN_SYSTEM, v);
+      const events: SimEvent[] = [];
+      for (let i = 0; i < 120; i++) events.push(...world.step(PHYSICS_DT, NEUTRAL_INPUT));
+      return events.filter((e) => e.type === 'partDestroyed');
+    };
+    expect(fly('chute-s')).toHaveLength(1);
+    expect(fly('chute-drogue')).toEqual([]);
   });
 });
 

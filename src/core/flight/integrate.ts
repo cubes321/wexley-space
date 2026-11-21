@@ -12,10 +12,11 @@ import { vesselMassProps, type MassProps } from '../vessel/massProps';
 import { shiftCentreOfMass, worldOffset } from '../vessel/frame';
 import { destroyParts } from '../vessel/staging';
 import { aeroForces, overspeedParachutes } from './aero';
-import { resolveTerrainContact } from './contact';
+import { onTheGround, resolveTerrainContact } from './contact';
 import { controlCommand, wheelTorque } from './control';
 import { burnEngines, peekThrust, type EngineBurn } from './propulsion';
-import { AERO_MAX_STIFFNESS_PER_SUBSTEP, MAX_SUBSTEPS } from './constants';
+import { advanceDeployment } from '../vessel/legs';
+import { AERO_MAX_STIFFNESS_PER_SUBSTEP, MAX_SUBSTEPS, PARACHUTE_DEPLOY_TIME } from './constants';
 
 /**
  * Integrating one vessel through one physics step (S2).
@@ -89,7 +90,12 @@ function integrate(v: VesselState, h: number, rotate: number, body: BodyDef, ctx
   for (const b of burns) {
     gimbalAuthority += b.thrust * Math.abs(b.part.pos.y - mp0.com.y) * Math.sin(b.spec.gimbal) * Math.abs(gimbalSense(b, mp0.com));
   }
-  const u = controlCommand(v, body, rotate, wheels + gimbalAuthority, mp0.inertia);
+  // Resting on the ground with no engine pushing and no hand on the stick, SAS lets go (S9):
+  // otherwise "hold" can balance a lander on one foot on a slope indefinitely. Hold re-targets to
+  // the attitude it rests at, so a later lift-off does not lurch back to the old heading.
+  const grounded = burns.length === 0 && rotate === 0 && v.sasMode !== 'off' && onTheGround(v, body, ctx.catalogue, ut, mp0);
+  if (grounded && v.sasMode === 'hold') v.sasTarget = v.angle;
+  const u = grounded ? 0 : controlCommand(v, body, rotate, wheels + gimbalAuthority, mp0.inertia);
 
   let fx = 0;
   let fy = 0;
@@ -136,6 +142,7 @@ function integrate(v: VesselState, h: number, rotate: number, body: BodyDef, ctx
 export function stepFlight(v: VesselState, dt: number, rotate: number, ctx: StepContext, ut: number): FlightOutcome {
   const body = ctx.system.bodies[v.parentBodyId];
   if (!body) throw new Error(`Vessel ${v.id} orbits unknown body ${v.parentBodyId}`);
+  advanceDeployment(v.parts, ctx.catalogue, dt, PARACHUTE_DEPLOY_TIME);
   const n = substepCount(v, body, ctx, dt);
   const h = dt / n;
   for (let i = 0; i < n; i++) {
@@ -186,7 +193,8 @@ export function stepLanded(v: VesselState, dt: number, rotate: number, ctx: Step
     return stepFlight(v, dt, rotate, ctx, ut);
   }
 
-  // Engines too weak to lift off still burn.
+  // Engines too weak to lift off still burn; a parachute opened on the ground still unfurls.
+  advanceDeployment(v.parts, ctx.catalogue, dt, PARACHUTE_DEPLOY_TIME);
   burnEngines(v, ctx.catalogue, pressure, dt, ut, ctx.events);
   const mp1 = vesselMassProps(v.parts, ctx.catalogue);
   let surfaceAngle = v.landedSurfaceAngle;
