@@ -172,6 +172,13 @@ export function nextUpAngle(
 
 // --- The camera object ---------------------------------------------------------------------------
 
+/**
+ * Camera.upOffset in the star's own sphere of influence: screen-up is a quarter turn CCW from
+ * "away from the star", so the star (straight "down" otherwise) is on the left of the screen,
+ * clear of the instrument dial at the bottom centre.
+ */
+export const STAR_UP_OFFSET = Math.PI / 2;
+
 /** Mutable camera used by the flight scene. A thin stateful shell around the pure functions. */
 export class Camera implements View {
   centre: Vec2 = { x: 0, y: 0 };
@@ -181,13 +188,19 @@ export class Camera implements View {
   width = 800;
   height = 600;
   minPpm = 1e-6;
+  /**
+   * Screen-up is the local vertical turned CCW by this much (rad). 0 near a planet (ground at
+   * the bottom). In the star's own sphere of influence the flight scene sets STAR_UP_OFFSET, so
+   * the star sits to one side instead of straight below, behind the instrument dial.
+   */
+  upOffset = 0;
   private lastVertical: number | null = null;
 
   /** Snap everything (no easing): used on scene entry and when the followed vessel changes. */
   reset(centre: Vec2, ppm: number): void {
     this.centre = { x: centre.x, y: centre.y };
     this.ppm = this.ppmTarget = Math.min(MAX_PPM, Math.max(this.minPpm, ppm));
-    const vertical = Math.atan2(centre.y, centre.x);
+    const vertical = Math.atan2(centre.y, centre.x) + this.upOffset;
     this.upAngle = vertical;
     this.lastVertical = vertical;
   }
@@ -210,7 +223,7 @@ export class Camera implements View {
     this.ppmTarget = applyWheel(this.ppmTarget, wheel, this.minPpm);
     this.ppm = Math.min(MAX_PPM, Math.max(this.minPpm, easeZoom(this.ppm, this.ppmTarget, dt)));
 
-    const vertical = distance > 0 ? Math.atan2(centre.y, centre.x) : Math.PI / 2;
+    const vertical = (distance > 0 ? Math.atan2(centre.y, centre.x) : Math.PI / 2) + this.upOffset;
     const prev = this.lastVertical ?? vertical;
     const follow = followFactor(height / 2 / this.ppm, distance);
     this.upAngle = nextUpAngle(this.upAngle, prev, vertical, follow, dt);

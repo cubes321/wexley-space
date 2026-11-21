@@ -5,6 +5,7 @@ import {
   convertFrame,
   elementsToState,
   orbitFrame,
+  orbitPeriod,
   type PlannedTrajectory,
   truncatePatches,
 } from '../../core/orbit';
@@ -95,6 +96,21 @@ export function clampNodeUt(ut: number, nodes: readonly ManeuverNode[], index: n
   const hi = index < nodes.length - 1 ? nodes[index + 1].ut - NODE_MIN_GAP : Infinity;
   if (hi < lo) return nodes[index]?.ut ?? lo;
   return Math.min(hi, Math.max(lo, ut));
+}
+
+/**
+ * Dragging a node along a closed orbit (a patch that never ends) more than one revolution ahead
+ * (Wave 4, S13): the pointer only picks a time `hitUt` within the revolution that is drawn, so
+ * of the times `hitUt + k * period` take the one nearest the node's current time. Carrying the
+ * drag past the starting point then carries on into the next orbit (or back into the previous
+ * one). On any other patch the picked time is used as it is.
+ */
+export function unwrapDragUt(hitUt: number, currentUt: number, layout: Pick<PatchLayout, 'patch' | 'mu'>): number {
+  const { patch, mu } = layout;
+  if (patch.end !== 'none' || !(patch.elements.e < 1) || !(patch.elements.a > 0)) return hitUt;
+  const period = orbitPeriod(patch.elements, mu);
+  if (!(period > 0) || !Number.isFinite(period)) return hitUt;
+  return hitUt + Math.round((currentUt - hitUt) / period) * period;
 }
 
 /** Change one component of a node; returns new nodes (the input is not modified). */

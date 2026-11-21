@@ -23,6 +23,9 @@ import { activeVesselOf, vesselStateNow } from '../../render/map/vessels';
 export interface MapInfo {
   ut: number;
   warpRate: number;
+  /** Index into WARP_RATES, and the highest index (for the warp buttons). (Wave 4, S13) */
+  warpIndex: number;
+  maxWarpIndex: number;
   vesselName: string | null;
   situation: Situation | null;
   bodyId: BodyId | null;
@@ -135,6 +138,8 @@ export function computeMapInfo(state: WorldState, system: StarSystem, patches: T
   const empty: MapInfo = {
     ut,
     warpRate,
+    warpIndex: state.warpIndex,
+    maxWarpIndex: WARP_RATES.length - 1,
     vesselName: null,
     situation: null,
     bodyId: null,

@@ -71,6 +71,20 @@ export interface TerrainDef {
   colour: number;
   /** How fast terrain amplitude falls with frequency; lower = rougher. Absent = 0.85. (Wave 3, S8) */
   roughness?: number;
+  /**
+   * Impact craters cut into the natural terrain: bowls with a raised rim, flat where the bowl
+   * reaches the datum. Radii in metres along the surface. Absent = none. (Wave 3 S8; moved here
+   * from `TerrainDetail` in Wave 4, S13)
+   */
+  craters?: {
+    count: number;
+    minRadius: number;
+    maxRadius: number;
+    /** Bowl depth as a fraction of the crater radius (about 0.05-0.1). */
+    depth: number;
+  };
+  /** Quantise the terrain into this many flat-topped steps with steeper risers (mesas). Absent = none. */
+  terraces?: number;
 }
 
 export interface BodyDef {
@@ -363,6 +377,20 @@ export interface VesselState {
   launchUt: number;
   /** Planned burns, earliest first. Absent = none. (Wave 3, S7) */
   nodes?: ManeuverNode[];
+  /**
+   * Set by `World.switchVessel` when the player switches away from this vessel while it is in
+   * flight; cleared when it becomes the active vessel again, lands or goes on rails. A vessel
+   * with a command part so
+   * left is never removed as out-of-range debris, even after the vessel the player went to is
+   * gone. Absent = false. (Wave 4, S13)
+   */
+  leftInFlight?: boolean;
+  /**
+   * Ground-relative speed (m/s) of the first contact of the touchdown in progress, kept by the
+   * contact code while the vessel rocks or slides before settling and reported as the `landed`
+   * event's speed. Absent while clear of the ground. (Wave 4, S13)
+   */
+  touchdownSpeed?: number;
 }
 
 export interface WorldState {
@@ -463,6 +491,23 @@ export interface World {
    * Resets warp to 1x. (Wave 3, S11)
    */
   switchVessel(vesselId: VesselId): boolean;
+  /**
+   * Give a vessel a new name (trimmed, at most 40 characters). Returns false, changing nothing,
+   * if there is no such vessel or the name is empty. (Wave 4, S13)
+   */
+  renameVessel(vesselId: VesselId, name: string): boolean;
+  /**
+   * Remove a vessel from the world for good (the tracking station's "terminate", recovery by
+   * the app). If it was the active vessel there is then no active vessel and warp goes back to
+   * 1x. Returns the `vesselRemoved` event (with `reason`) for the caller to pass on with the
+   * step's events, or null if there is no such vessel. (Wave 4, S13)
+   */
+  removeVessel(vesselId: VesselId, reason: string): SimEvent | null;
+  /**
+   * Stop flying the active vessel (returning to the hub): its throttle is cut, it stays in the
+   * world, there is no active vessel and warp goes back to 1x. (Wave 4, S13)
+   */
+  releaseActiveVessel(): void;
 }
 
 // ---------------------------------------------------------------------------------------------

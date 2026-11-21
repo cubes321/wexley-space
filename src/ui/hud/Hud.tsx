@@ -110,7 +110,7 @@ function Telemetry({ model }: { model: HudModel }) {
  * An on-screen time-warp button. It presses the same key the keyboard would, so the request
  * reaches the world through the normal input path (ControlInput.warpStep).
  */
-function WarpButton(props: { code: 'Comma' | 'Period'; label: string; title: string; disabled: boolean }) {
+export function WarpButton(props: { code: 'Comma' | 'Period'; label: string; title: string; disabled: boolean }) {
   const press = () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { code: props.code }));
     window.dispatchEvent(new KeyboardEvent('keyup', { code: props.code }));

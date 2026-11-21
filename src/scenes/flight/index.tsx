@@ -2,11 +2,9 @@ import { render } from 'preact';
 import { signal } from '@preact/signals';
 import type { GameContext, Scene, SceneMount } from '../../app/scene';
 import { altitudeAt } from '../../core/bodies/surface';
-import type { SimEvent, VesselState } from '../../core/types';
-import { WARP_RATES } from '../../core/types';
-import { WARP_REFUSED_PREFIX } from '../../core/world';
+import type { SimEvent, VesselState, WorldState } from '../../core/types';
 import { vesselBounds } from '../../core/vessel/massProps';
-import { Camera, MAX_PPM, screenRotation } from '../../render/camera';
+import { Camera, MAX_PPM, screenRotation, STAR_UP_OFFSET } from '../../render/camera';
 import { PlanetRenderer } from '../../render/flight/planet';
 import { SkyRenderer, skyBrightness, skyZoomFade } from '../../render/flight/sky';
 import { VesselRenderer } from '../../render/flight/vessels';
@@ -44,6 +42,8 @@ const HUD_INTERVAL = 0.1;
 const RAILS_MESSAGE_GAP = 20;
 /** A landed vessel that has been at least this high (m) is offered for recovery. */
 const RECOVER_HINT_MIN_ALTITUDE = 100;
+/** Real seconds the crash of a vessel the player switched to is shown before control returns. */
+const RESUME_AFTER = 2;
 
 /** Zoom that shows the whole vessel at a comfortable size. */
 function fitZoom(v: VesselState, ctx: GameContext, height: number): number {
@@ -79,24 +79,33 @@ export function createScene(): Scene {
   };
   let pausedBeforeMenu = false;
   let lastRailsMessage = -Infinity;
+  /** The body the camera was last at: drawn on after the active vessel is gone. */
+  let lastBodyId: string | null = null;
+  /** Real seconds without an active vessel while one left in flight could take over. */
+  let noVesselFor = 0;
+
+  /**
+   * A vessel the player switched away from in flight (`leftInFlight`, set by the world) that can
+   * be flown again now that the active vessel is gone: the flight's own vessel first.
+   */
+  const resumable = (state: WorldState): VesselState | undefined => {
+    const left = state.vessels.filter((x) => x.leftInFlight && x.situation === 'flight');
+    const rec = ctx.session.record;
+    return left.find((x) => x.id === rec?.vesselId) ?? left[0];
+  };
 
   const say = (text: string) => {
     model.event.value = { text, seq: ++eventSeq };
   };
 
-  /** HUD wording, with S5's warp reasons and fewer repeats of the rails message. */
+  /** HUD wording (warp changes through the HUD's shared warpMessage), with fewer repeats of the rails message. */
   const message = (e: SimEvent): string | null => {
-    if (e.type === 'warpChanged' && e.reason !== 'player') {
-      const rate = WARP_RATES[e.warpIndex] ?? 1;
-      if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}×: ${e.reason.slice(WARP_REFUSED_PREFIX.length)}`;
-      return `Time warp reduced to ${rate}×: ${e.reason}`;
-    }
     if (e.type === 'situationChanged' && e.to === 'rails') {
       const now = performance.now() / 1000;
       if (now - lastRailsMessage < RAILS_MESSAGE_GAP) return null;
       lastRailsMessage = now;
     }
-    return eventMessage(e, ctx.world.state.activeVesselId, ctx.system, ctx.catalogue);
+    return eventMessage(e, ctx.world.state.activeVesselId, ctx.system, ctx.catalogue, ctx.world.state);
   };
 
   const setMenu = (open: boolean) => {
@@ -291,7 +300,17 @@ export function createScene(): Scene {
       };
 
       if (!v || !body) {
-        if (!menus.ended.value) {
+        // The vessel the player switched to is gone (a dropped stage crashed) but the one they
+        // left in flight is still flying: after a moment to watch the crash, hand control back.
+        const resume = menus.ended.value ? undefined : resumable(state);
+        if (resume) {
+          noVesselFor += realDt;
+          if (noVesselFor >= RESUME_AFTER && ctx.world.switchVessel(resume.id)) {
+            noVesselFor = 0;
+            hudClock = Infinity;
+            say(`Control returned to ${resume.name}. Its throttle was cut when you left it.`);
+          }
+        } else if (!menus.ended.value) {
           // A flight recorded for a vessel that no longer exists ended while this scene was not
           // up (for example in the map view).
           const rec = ctx.session.record;
@@ -301,19 +320,37 @@ export function createScene(): Scene {
         }
         fx.frame(fxFrame);
         audio.frame(fxFrame);
-        mount.layer.position.set(0, 0);
-        sky.draw(width, height, 0, 0, 0);
-        planet.container.visible = false;
-        vessels.container.visible = false;
+        // Keep the world where the camera last was (the crash plays out against the ground, not
+        // a black void), and keep the effects' shake.
+        const last = lastBodyId ? ctx.system.bodies[lastBodyId] : undefined;
+        if (last) {
+          camera.width = width;
+          camera.height = height;
+          const rot = screenRotation(camera);
+          const brightness = skyBrightness(last, altitudeAt(last, camera.centre)) * skyZoomFade(last, height / 2 / camera.ppm);
+          sky.draw(width, height, last, brightness, rot);
+          planet.container.visible = true;
+          planet.draw(camera, last, state.ut, ctx.system.launchSite, 1 - brightness);
+          vessels.container.visible = true;
+          vessels.draw(camera, state.vessels, null, last, realDt);
+        } else {
+          sky.draw(width, height, null, 0, 0);
+          planet.container.visible = false;
+          vessels.container.visible = false;
+        }
+        mount.layer.position.set(fx.shake.x, fx.shake.y);
         model.data.value = null;
         model.dial.value = null;
         return;
       }
+      lastBodyId = body.id;
+      noVesselFor = 0;
       planet.container.visible = true;
       vessels.container.visible = true;
 
       // Follow the active vessel's centre of mass. Snap (no easing) when it changes.
       const followKey = `${v.id}@${body.id}`;
+      camera.upOffset = body.parent === null ? STAR_UP_OFFSET : 0;
       if (followKey !== followed) {
         followed = followKey;
         camera.width = width;
@@ -324,7 +361,7 @@ export function createScene(): Scene {
 
       const rot = screenRotation(camera);
       const brightness = skyBrightness(body, altitudeAt(body, camera.centre)) * skyZoomFade(body, height / 2 / camera.ppm);
-      sky.draw(width, height, body.atmosphere?.colour ?? 0, brightness, rot);
+      sky.draw(width, height, body, brightness, rot);
       planet.draw(camera, body, state.ut, ctx.system.launchSite, 1 - brightness);
       vessels.draw(camera, state.vessels, state.activeVesselId, body, realDt);
       fx.frame(fxFrame);

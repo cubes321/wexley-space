@@ -1,9 +1,9 @@
-import type { BodyDef, PartCatalogue, Vec2, VesselState } from '../types';
+import type { BodyDef, PartCatalogue, StarSystem, Vec2, VesselState } from '../types';
 import { inAtmosphere } from '../bodies/atmosphere';
 import { altitudeAt, surfaceVelocityAt } from '../bodies/surface';
 import { clamp, wrapAngle } from '../math/vec2';
 import { getPartDef } from '../vessel/massProps';
-import { nodeBurnVector } from '../orbit';
+import { nodeBurnVector, nodeBurnVectorAhead } from '../orbit';
 import {
   SAS_ATTITUDE_GAIN,
   SAS_BRAKE_FRACTION,
@@ -73,12 +73,15 @@ export function sasTargetAngle(v: VesselState, body: BodyDef): number | null {
 
 /**
  * Attitude that points the nose along the vessel's next manoeuvre node's burn (S7), or null
- * when it has no node (or the node has no delta-v left to point along).
+ * when it has no node (or the node has no delta-v left to point along). Given the `system`, a
+ * node beyond a sphere-of-influence change is aimed using the patched prediction (Wave 4, S13);
+ * without it, by propagating the current conic (right only within the current SOI).
  */
-export function nodeAttitude(v: VesselState, body: BodyDef, ut: number): number | null {
+export function nodeAttitude(v: VesselState, body: BodyDef, ut: number, system?: StarSystem): number | null {
   const node = v.nodes?.[0];
   if (!node) return null;
-  const b = nodeBurnVector({ pos: v.pos, vel: v.vel }, body.mu, ut, node);
+  const sv = { pos: v.pos, vel: v.vel };
+  const b = system ? nodeBurnVectorAhead(system, body.id, sv, ut, node) : nodeBurnVector(sv, body.mu, ut, node);
   if (!(Math.hypot(b.x, b.y) > 1e-9)) return null;
   return angleOfDirection(b);
 }

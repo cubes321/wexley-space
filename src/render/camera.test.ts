@@ -13,6 +13,7 @@ import {
   viewRadius,
   worldToScreen,
   wrapPi,
+  STAR_UP_OFFSET,
 } from './camera';
 
 const R = 640_000;
@@ -205,5 +206,32 @@ describe('horizon after a landing far downrange (Wave 3 check)', () => {
     expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeGreaterThan(1e-3);
     for (let k = 0; k < 60; k++) cam.update(at(theta1), R, 1280, 900, 0, dt);
     expect(Math.abs(wrapPi(cam.upAngle - theta1))).toBeLessThan(1e-3);
+  });
+});
+
+describe("in the star's own sphere of influence (Wave 4, S13 item 10)", () => {
+  it('upOffset turns screen-up a quarter turn, putting the star on the left, not under the dial', () => {
+    const d = 1.4e10;
+    const cam = new Camera();
+    cam.upOffset = STAR_UP_OFFSET;
+    cam.reset({ x: 0, y: d }, 1e-6);
+    cam.update({ x: 0, y: d }, 2.5e8, 800, 600, 0, 1 / 60);
+    // The star is at the body's centre, straight "down" from the vessel in world terms.
+    const star = worldToScreen(cam, { x: 0, y: 0 });
+    expect(star.x).toBeLessThan(400 - 100);
+    expect(Math.abs(star.y - 300)).toBeLessThan(1);
+    // Turning with the orbit keeps it there.
+    for (let i = 1; i <= 60; i++) {
+      const a = Math.PI / 2 + i * 0.01;
+      cam.update({ x: d * Math.cos(a), y: d * Math.sin(a) }, 2.5e8, 800, 600, 0, 1 / 60);
+    }
+    expect(wrapPi(cam.upAngle - (Math.PI / 2 + 0.6 + STAR_UP_OFFSET))).toBeCloseTo(0, 6);
+  });
+
+  it('without an offset (near a planet) the body stays below', () => {
+    const cam = new Camera();
+    cam.reset({ x: 0, y: R + 1000 }, 1);
+    cam.update({ x: 0, y: R + 1000 }, R, 800, 600, 0, 1 / 60);
+    expect(cam.upAngle).toBeCloseTo(Math.PI / 2, 9);
   });
 });

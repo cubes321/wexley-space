@@ -9,6 +9,7 @@ export const HUD_CSS = `
   --wx-orange: #f28c28;
   --wx-panel: rgba(36, 40, 49, 0.86);
   --wx-edge: rgba(233, 228, 216, 0.14);
+  --wx-scale: 1;
   position: absolute; inset: 0; pointer-events: none;
   color: var(--wx-ink);
   font: 13px/1.35 system-ui, 'Segoe UI', sans-serif;
@@ -34,7 +35,8 @@ export const HUD_CSS = `
 
 /* Top bar */
 .wx-top {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 12px; left: 50%;
+  transform: translateX(-50%) scale(var(--wx-scale)); transform-origin: top center;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
 }
 .wx-top-card { padding: 6px 18px 8px; text-align: center; min-width: 280px; }
@@ -62,7 +64,10 @@ export const HUD_CSS = `
 }
 
 /* Telemetry */
-.wx-telemetry { position: absolute; top: 12px; left: 12px; width: 236px; padding: 10px 12px; }
+.wx-telemetry {
+  position: absolute; top: 12px; left: 12px; width: 236px; padding: 10px 12px;
+  transform: scale(var(--wx-scale)); transform-origin: top left;
+}
 .wx-row { display: flex; justify-content: space-between; gap: 8px; padding: 1.5px 0; }
 .wx-label { color: var(--wx-dim); }
 .wx-strong .wx-label { color: var(--wx-ink); }
@@ -72,7 +77,8 @@ export const HUD_CSS = `
 /* Staging */
 .wx-staging {
   position: absolute; top: 12px; right: 12px; width: 220px; padding: 10px 12px;
-  max-height: calc(100% - 40px); overflow-y: auto;
+  max-height: calc((100% - 40px) / var(--wx-scale)); overflow-y: auto;
+  transform: scale(var(--wx-scale)); transform-origin: top right;
 }
 .wx-stage {
   display: flex; gap: 8px; align-items: stretch; margin-bottom: 4px;
@@ -99,7 +105,8 @@ export const HUD_CSS = `
 
 /* Instruments: throttle and attitude dial */
 .wx-instruments {
-  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: 12px; left: 50%;
+  transform: translateX(-50%) scale(var(--wx-scale)); transform-origin: bottom center;
   display: flex; gap: 14px; padding: 10px 14px 8px; align-items: stretch;
 }
 .wx-throttle { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 38px; }
@@ -132,7 +139,18 @@ export const HUD_CSS = `
 .wx-keys {
   position: absolute; bottom: 12px; left: 12px; max-width: 250px; padding: 6px 10px;
   font-size: 11px; color: var(--wx-dim); border-top-width: 1px;
+  transform: scale(var(--wx-scale)); transform-origin: bottom left;
 }
 .wx-keys b { color: var(--wx-ink); font-weight: 600; }
 @media (max-width: 900px) { .wx-keys { display: none; } }
+
+/* Small windows (down to about 800 x 450): every panel shrinks about its own anchored corner so
+   none overlaps another; at the smallest size the clock card drops its brand line and narrows. */
+@media (max-width: 1150px), (max-height: 700px) { .wx-hud { --wx-scale: 0.88; } }
+@media (max-width: 920px), (max-height: 560px) {
+  .wx-hud { --wx-scale: 0.74; }
+  .wx-brand { display: none; }
+  .wx-top-card { min-width: 0; }
+}
+@media (max-height: 560px) { .wx-keys { display: none; } }
 `;

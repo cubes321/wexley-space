@@ -18,6 +18,7 @@ import {
   planClosestApproach,
   pullFor,
   pullRate,
+  unwrapDragUt,
   wheelDeltaV,
 } from './nodes';
 import { patchPointAt } from './trajectory';
@@ -164,5 +165,27 @@ describe('closest approach on the map', () => {
     expect(m.nextBodyId).toBe('pip');
     expect(m.radius).toBeCloseTo(ca!.distance, 6);
     expect(Math.hypot(m.pos.x - m.targetPos!.x, m.pos.y - m.targetPos!.y)).toBeCloseTo(ca!.distance, 0);
+  });
+});
+
+describe('dragging a node more than one orbit ahead (Wave 4, S13 item 16)', () => {
+  const el = stateToElements(circularState(80_000), brindle.mu, 0);
+  const P = orbitPeriod(el, brindle.mu);
+  const closed = { patch: { bodyId: 'brindle', elements: el, startUt: 0, endUt: Infinity, end: 'none' as const, nextBodyId: null }, mu: brindle.mu };
+
+  it('keeps the drag continuous across the seam, into the next orbit and beyond', () => {
+    // The pointer only ever picks a time in the drawn revolution [0, P).
+    expect(unwrapDragUt(0.9 * P, 0.85 * P, closed)).toBeCloseTo(0.9 * P, 6);
+    // Past the starting point: the picked time wraps to 0.05 P, the node goes on to 1.05 P.
+    expect(unwrapDragUt(0.05 * P, 0.95 * P, closed)).toBeCloseTo(1.05 * P, 6);
+    // Round again.
+    expect(unwrapDragUt(0.1 * P, 1.98 * P, closed)).toBeCloseTo(2.1 * P, 6);
+    // And back the other way.
+    expect(unwrapDragUt(0.95 * P, 1.02 * P, closed)).toBeCloseTo(0.95 * P, 6);
+  });
+
+  it('leaves a patch that ends (SOI change, impact) alone', () => {
+    const ending = { ...closed, patch: { ...closed.patch, end: 'soiEnter' as const, endUt: 0.7 * P, nextBodyId: 'pip' } };
+    expect(unwrapDragUt(0.05 * P, 0.95 * P, ending)).toBe(0.05 * P);
   });
 });

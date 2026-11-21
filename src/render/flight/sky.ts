@@ -94,29 +94,27 @@ export class SkyRenderer {
   private haze = new Graphics();
   private stars = new Graphics();
   private starsFor = '';
-  /** Atmospheres by sky colour: `draw` is given only the colour, which identifies the world. */
-  private atmospheres = new Map<number, AtmosphereDef>();
 
-  constructor(system?: StarSystem) {
+  /** `system` is accepted for the contract (renderer constructors take the system); unused. */
+  constructor(_system?: StarSystem) {
     this.container.addChild(this.bg, this.stars, this.haze);
-    for (const b of Object.values(system?.bodies ?? {})) {
-      if (b.atmosphere && !this.atmospheres.has(b.atmosphere.colour)) this.atmospheres.set(b.atmosphere.colour, b.atmosphere);
-    }
   }
 
   /**
+   * `body`: the world whose sky this is (null: open space).
    * `brightness`: 0..1 sky colour amount (skyBrightness * skyZoomFade).
    * `screenRotation`: the camera's CCW world-to-screen rotation (stars turn with it).
    */
-  draw(width: number, height: number, atmosphereColour: number, brightness: number, screenRotation: number): void {
-    const colour = mixColour(SPACE_COLOUR, atmosphereColour, brightness);
+  draw(width: number, height: number, body: BodyDef | null, brightness: number, screenRotation: number): void {
+    const atm = body?.atmosphere ?? null;
+    const colour = mixColour(SPACE_COLOUR, atm?.colour ?? 0, brightness);
     // Overdrawn by a margin: the whole scene layer is offset by camera shake.
     this.bg.clear().rect(-64, -64, width + 128, height + 128).fill(colour);
 
     // A brighter band towards the bottom of the screen, where the horizon usually is.
     this.haze.clear();
     if (brightness > 0.01) {
-      const look = hazeFor(this.atmospheres.get(atmosphereColour) ?? null);
+      const look = hazeFor(atm);
       const strength = look.strength || 1;
       const bands = 8;
       for (let i = 0; i < bands; i++) {

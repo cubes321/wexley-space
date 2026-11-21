@@ -177,6 +177,48 @@ describe('slopes and tipping', () => {
   });
 });
 
+describe('touchdown speed (Wave 4, S13 item 9)', () => {
+  it('the landed event reports the first contact speed, not what is left after rocking', () => {
+    const flat = findSite(pip, 0, 0.02);
+    const v = lander({ deployed: true });
+    holdAbove(v, HALDEN_SYSTEM, 'pip', flat, 0.05, 4);
+    v.angle += 0.25; // one foot first: it rocks onto the other before settling
+    const world = worldWith(HALDEN_SYSTEM, v);
+    const events: SimEvent[] = [];
+    let steps = 0;
+    let settledAfter = 0;
+    while (activeVessel(world)?.situation !== 'landed' && steps++ < 60 * 30) {
+      events.push(...world.step(PHYSICS_DT, NEUTRAL_INPUT));
+      if (activeVessel(world)?.touchdownSpeed !== undefined) settledAfter++;
+    }
+    const landed = events.find((e) => e.type === 'landed') as Extract<SimEvent, { type: 'landed' }>;
+    expect(landed).toBeDefined();
+    expect(settledAfter).toBeGreaterThan(10); // it did rock for a while
+    // About 4 m/s down, plus the swing of the tilted foot: not the creep speed at the end.
+    expect(landed.speed).toBeGreaterThan(3.5);
+    expect(landed.speed).toBeLessThan(6);
+    expect(activeVessel(world)!.touchdownSpeed).toBeUndefined();
+  });
+
+  it('is forgotten once the vessel is well clear of the ground again', () => {
+    const flat = findSite(pip, 0, 0.02);
+    const v = lander({ deployed: true });
+    holdAbove(v, HALDEN_SYSTEM, 'pip', flat, 0.05, 3);
+    const world = worldWith(HALDEN_SYSTEM, v);
+    world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(activeVessel(world)!.touchdownSpeed).toBeGreaterThan(2.5);
+    // Pick it up and carry it 10 m up: the next touchdown starts afresh.
+    const a = activeVessel(world)!;
+    const up = normalize(a.pos);
+    a.pos = { x: a.pos.x + up.x * 10, y: a.pos.y + up.y * 10 };
+    a.situation = 'flight';
+    a.landedSurfaceAngle = null;
+    world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(activeVessel(world)!.touchdownSpeed).toBeUndefined();
+  });
+});
+
 describe('landing legs', () => {
   const flat = findSite(pip, 0, 0.02);
   const drop = (v: VesselState, speed: number) => {

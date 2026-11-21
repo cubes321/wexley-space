@@ -1,6 +1,7 @@
 import type { Signal } from '@preact/signals';
 import { formatDistance, formatSpeed, formatWarp } from '../hud/format';
 import { HUD_CSS } from '../hud/style';
+import { WarpButton } from '../hud/Hud';
 import { formatDuration, formatEccentricity, formatUt } from './format';
 import type { MapInfo, NodePanelData } from './mapData';
 import { MAP_CSS } from './style';
@@ -84,7 +85,9 @@ function TopBar({ model }: { model: MapUiModel }) {
         <div class="wx-brand">Wexley Space Corporation · Orbital Planning</div>
         <div class="wx-clock">{d ? formatUt(d.ut) : 'Day - · --:--:--'}</div>
         <div class="wx-sub">
+          <WarpButton code="Comma" label="◀" title="Slower time warp ( , )" disabled={!d || d.warpIndex === 0} />
           <span class={`wx-warp ${d && d.warpRate > 1 ? 'wx-warp-on' : ''}`}>{formatWarp(d?.warpRate ?? 1)}</span>
+          <WarpButton code="Period" label="▶" title="Faster time warp ( . )" disabled={!d || d.warpIndex >= d.maxWarpIndex} />
           <span>{d?.vesselName ?? 'No active vessel'}</span>
           {d?.bodyName && <span class="wx-dim">{d.bodyName}</span>}
         </div>
