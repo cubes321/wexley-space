@@ -9,6 +9,18 @@ a vessel landed on Pip; start screen -> Continue (a Wave 2 save migrated) -> tra
 Not yet verified by anyone: hand-flown keyboard play; a landing on Pip flown in the browser
 (only the headless closed-loop test); what the synthesised audio sounds like.
 
+## Player feedback (first hand-played session) and what was done
+
+- "A time speedup is needed": any orbit may now warp at up to 10,000x (was 100x in low orbit),
+  100,000x needs a quarter of a body radius of height, and a new 1,000,000x rate needs two radii.
+  The flight HUD has on-screen slower/faster buttons beside the warp readout.
+- "Move the map around without clicking a spacecraft": drag anywhere on the map to pan; focusing
+  a body or vessel (double-click, Tab, the list) recentres. A click on the trajectory still adds
+  a node.
+- "Skin temperature and Q monitor": the flight HUD shows dynamic pressure and an estimated nose
+  skin temperature while in an atmosphere (`src/core/flight/aerothermal.ts`). Display only:
+  heat does not damage anything yet. A heating/damage model would build on the same function.
+
 ## Open items raised by the Wave 3 sessions and not yet done
 
 Core / physics

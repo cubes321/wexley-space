@@ -66,7 +66,7 @@ export function MapUI({ model }: { model: MapUiModel }) {
       <NodePanel model={model} />
       <Tooltip model={model} />
       <div class="wx-map-keys wx-panel">
-        <b>wheel</b> zoom · <b>Tab</b> / double-click focus · <b>, .</b> warp · <b>M</b> / <b>Esc</b> flight
+        <b>wheel</b> zoom · <b>drag</b> pan · <b>Tab</b> / double-click focus (recentres) · <b>, .</b> warp · <b>M</b> / <b>Esc</b> flight
         <br />
         <b>click</b> trajectory: add node · <b>drag</b> handles or node · <b>wheel</b> on handle: fine ·{' '}
         <b>right-click</b> / <b>Del</b> delete

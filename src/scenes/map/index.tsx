@@ -99,7 +99,9 @@ interface Prediction {
 type Drag =
   | { kind: 'handle'; nodeId: string; handle: HandleKind; pull: number }
   | { kind: 'node'; nodeId: string; x: number; y: number; moved: boolean }
-  | { kind: 'add'; x: number; y: number; ut: number };
+  | { kind: 'add'; x: number; y: number; ut: number }
+  /** Dragging empty map (or dragging past a click on the trajectory): slides the view. */
+  | { kind: 'pan'; x: number; y: number; lastX: number; lastY: number; moved: boolean; addUt: number | null };
 
 function elementsDiffer(a: OrbitElements, b: OrbitElements): boolean {
   if (a.dir !== b.dir) return true;
@@ -539,8 +541,11 @@ export function createScene(): Scene {
         selectedId = node.id;
         drag = { kind: 'node', nodeId: node.id, x, y, moved: false };
       } else {
+        // Anywhere else starts a pan. A press on the trajectory that never moves is a click,
+        // which adds a node there on release.
         const add = findAddPoint(x, y);
-        if (add && !pickAt(x, y, ['vessel', 'body'])) drag = { kind: 'add', x, y, ut: add.ut };
+        const addUt = add && !pickAt(x, y, ['vessel', 'body']) ? add.ut : null;
+        drag = { kind: 'pan', x, y, lastX: x, lastY: y, moved: false, addUt };
       }
     }
     if (drag) {
@@ -553,6 +558,14 @@ export function createScene(): Scene {
     mouse = { x: e.offsetX, y: e.offsetY };
     mouseMoved = true;
     if (!drag) return;
+    if (drag.kind === 'pan') {
+      if (!drag.moved && Math.hypot(mouse.x - drag.x, mouse.y - drag.y) < CLICK_SLOP) return;
+      drag.moved = true;
+      camera.panBy(mouse.x - drag.lastX, mouse.y - drag.lastY);
+      drag.lastX = mouse.x;
+      drag.lastY = mouse.y;
+      return;
+    }
     if (drag.kind === 'handle') {
       const n = placedNode(drag.nodeId);
       const s = nodeScreen(drag.nodeId);
@@ -576,6 +589,7 @@ export function createScene(): Scene {
     drag = null;
     (e.target as Element).releasePointerCapture?.(e.pointerId);
     if (d.kind === 'add' && Math.hypot(e.offsetX - d.x, e.offsetY - d.y) < CLICK_SLOP) addNode(d.ut);
+    if (d.kind === 'pan' && !d.moved && d.addUt !== null) addNode(d.addUt);
     refreshUi();
   }
 

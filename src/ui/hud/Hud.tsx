@@ -55,7 +55,9 @@ function TopBar({ model }: { model: HudModel }) {
         <div class="wx-brand">Wexley Space Corporation · Flight Operations</div>
         <div class="wx-clock">{d ? formatMissionClock(d.missionTime) : 'T+ --:--:--'}</div>
         <div class="wx-sub">
+          <WarpButton code="Comma" label="◀" title="Slower time warp ( , )" disabled={!d || d.warpIndex === 0} />
           <span class={`wx-warp ${d && d.warpRate > 1 ? 'wx-warp-on' : ''}`}>{formatWarp(d?.warpRate ?? 1)}</span>
+          <WarpButton code="Period" label="▶" title="Faster time warp ( . )" disabled={!d || d.warpIndex >= d.maxWarpIndex} />
           <span>{d ? d.vesselName : 'No active vessel'}</span>
           {d && <span class="wx-dim">{situationLabel(d.situation)} · {d.bodyName}</span>}
         </div>
@@ -97,7 +99,46 @@ function Telemetry({ model }: { model: HudModel }) {
       <Row label="Apoapsis" value={formatDistance(d.apoapsis)} />
       <Row label="Periapsis" value={formatDistance(d.periapsis)} />
       <Row label="Mass" value={formatMass(d.mass)} />
+      <div class="wx-sep" />
+      <Row label="Dynamic pressure" value={d.inAir ? `${(d.dynamicPressure / 1000).toFixed(1)} kPa` : '—'} strong={d.dynamicPressure > 20_000} />
+      <Row label="Skin temperature" value={d.inAir ? `${Math.round(d.skinTemp - 273.15)} °C` : '—'} strong={d.skinTemp > 900} />
     </div>
+  );
+}
+
+/**
+ * An on-screen time-warp button. It presses the same key the keyboard would, so the request
+ * reaches the world through the normal input path (ControlInput.warpStep).
+ */
+function WarpButton(props: { code: 'Comma' | 'Period'; label: string; title: string; disabled: boolean }) {
+  const press = () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: props.code }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: props.code }));
+  };
+  return (
+    <button
+      type="button"
+      title={props.title}
+      disabled={props.disabled}
+      onClick={(e) => {
+        press();
+        (e.currentTarget as HTMLButtonElement).blur();
+      }}
+      style={{
+        pointerEvents: 'auto',
+        cursor: props.disabled ? 'default' : 'pointer',
+        opacity: props.disabled ? 0.35 : 1,
+        background: 'transparent',
+        color: 'inherit',
+        border: '1px solid currentColor',
+        borderRadius: '3px',
+        font: 'inherit',
+        lineHeight: 1,
+        padding: '2px 6px',
+      }}
+    >
+      {props.label}
+    </button>
   );
 }
 

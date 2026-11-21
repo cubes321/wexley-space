@@ -94,16 +94,19 @@ export const DEBRIS_RANGE = 2_000;
  */
 export const WARP_LOOKAHEAD_TICKS = 30;
 /**
- * Lowest altitude for each rails warp index (4 = 10x ... 9 = 100,000x), as height above the
- * rails floor in units of the body's radius. Stops a low orbit being swept round in a few ticks.
+ * Lowest altitude for each rails warp index (4 = 10x ... 10 = 1,000,000x), as height above the
+ * rails floor in units of the body's radius. Rails are exact and warp always stops at the next
+ * event, so these are about comfort, not safety: any orbit may run at up to 10,000x (a low
+ * orbit goes round several times a second); the two fastest rates need some height.
  */
 export const WARP_ALTITUDE_RADII: Readonly<Record<number, number>> = {
   4: 0,
   5: 0,
   6: 0,
-  7: 0.15,
-  8: 0.5,
-  9: 2,
+  7: 0,
+  8: 0,
+  9: 0.25,
+  10: 2,
 };
 /** Safety cap on the events one `step` may process before it gives up for this call. */
 export const MAX_EVENTS_PER_STEP = 64;

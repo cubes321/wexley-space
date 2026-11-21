@@ -119,6 +119,8 @@ export class MapCamera implements MapView {
   centre: Vec2 = { x: 0, y: 0 };
   /** Leftover offset from the previous focus, in the current frame (m); decays to zero. */
   glide: Vec2 = { x: 0, y: 0 };
+  /** The player's own offset from the focus, from dragging the map (m). Kept until refocus. */
+  pan: Vec2 = { x: 0, y: 0 };
 
   constructor(private readonly extent: number) {}
 
@@ -156,8 +158,21 @@ export class MapCamera implements MapView {
     } else {
       this.glide = { x: 0, y: 0 };
     }
+    // The old centre (pan included) is now the glide, so the view eases back onto the focus.
+    this.pan = { x: 0, y: 0 };
     this.frameBodyId = frameBodyId;
     this.centre = { x: target.x + this.glide.x, y: target.y + this.glide.y };
+  }
+
+  /** Slide the view by a drag of (dx, dy) screen pixels: the map follows the pointer. */
+  panBy(dxPixels: number, dyPixels: number): void {
+    this.pan = { x: this.pan.x - dxPixels / this.ppm, y: this.pan.y + dyPixels / this.ppm };
+    this.centre = { x: this.centre.x - dxPixels / this.ppm, y: this.centre.y + dyPixels / this.ppm };
+  }
+
+  /** Is the view dragged away from its focus? */
+  get panned(): boolean {
+    return this.pan.x !== 0 || this.pan.y !== 0;
   }
 
   /** Per-frame update: follow `target` (in the frame body's frame), apply the wheel, ease zoom. */
@@ -165,7 +180,7 @@ export class MapCamera implements MapView {
     const k = Math.exp(-FOCUS_GLIDE_RATE * Math.max(dt, 0));
     this.glide = { x: this.glide.x * k, y: this.glide.y * k };
     if (Math.hypot(this.glide.x, this.glide.y) * this.ppm < 0.05) this.glide = { x: 0, y: 0 };
-    this.centre = { x: target.x + this.glide.x, y: target.y + this.glide.y };
+    this.centre = { x: target.x + this.glide.x + this.pan.x, y: target.y + this.glide.y + this.pan.y };
     if (wheel !== 0) this.ppmTarget = wheelZoom(this.ppmTarget, wheel, this.minPpm, this.maxPpm);
     this.ppm = clamp(easeZoom(this.ppm, this.ppmTarget, dt), this.minPpm, this.maxPpm);
   }

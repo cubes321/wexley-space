@@ -138,7 +138,7 @@ describe('time warp', () => {
   it('is allowed on the pad, and the pad vessel stays put', () => {
     const w = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
     w.spawnOnPad(STARTER_ROCKET);
-    for (let i = 0; i < 9; i++) tick(w, input({ warpStep: 1 }));
+    for (let i = 0; i < MAX_WARP; i++) tick(w, input({ warpStep: 1 }));
     expect(w.state.warpIndex).toBe(MAX_WARP);
     const ut0 = w.state.ut;
     for (let i = 0; i < 10; i++) tick(w);

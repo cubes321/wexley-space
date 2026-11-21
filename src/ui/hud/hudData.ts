@@ -12,6 +12,7 @@ import type {
   WorldState,
 } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
+import { aeroLoads } from '../../core/flight/aerothermal';
 import { fuelSourceIds, getPartDef, vesselMassProps } from '../../core/vessel/massProps';
 import { nodeBurnVector, nodeTiming, vesselPropulsion } from '../../core/orbit';
 
@@ -71,6 +72,15 @@ export interface HudData {
   velocityFrame: VelocityFrame;
   /** The next manoeuvre node, if any (S7). */
   node: HudNode | null;
+  /** Inside an atmosphere right now (the aero readouts only mean something here). */
+  inAir: boolean;
+  /** Dynamic pressure "Q" (Pa). */
+  dynamicPressure: number;
+  /** Estimated nose skin temperature (K). Display only: heat does not damage anything yet. */
+  skinTemp: number;
+  /** Highest warp index there is (for the on-screen warp buttons). */
+  maxWarpIndex: number;
+  warpIndex: number;
 }
 
 /** The next manoeuvre node as the HUD shows it. */
@@ -164,6 +174,7 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
   const radarAltitude = heightAboveTerrain(body, v.pos, state.ut) + lowest;
 
   const { rAp, rPe } = apsides(body.mu, v.pos, v.vel);
+  const loads = aeroLoads(body, v.pos, v.vel);
 
   return {
     vesselName: v.name,
@@ -185,6 +196,11 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
     propellant: propellantRows(v, catalogue),
     velocityFrame: velocityFrameFor(body, altitude),
     node: hudNode(v, body, catalogue, state.ut),
+    inAir: inAtmosphere(body, altitude),
+    dynamicPressure: loads.dynamicPressure,
+    skinTemp: loads.skinTemp,
+    maxWarpIndex: WARP_RATES.length - 1,
+    warpIndex: state.warpIndex,
   };
 }
 

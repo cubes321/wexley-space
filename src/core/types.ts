@@ -378,7 +378,7 @@ export interface WorldState {
 }
 
 /** Time-warp multipliers. Indices 0..3 are "physics warp" (more steps); the rest need rails. */
-export const WARP_RATES = [1, 2, 3, 4, 10, 50, 100, 1000, 10000, 100000] as const;
+export const WARP_RATES = [1, 2, 3, 4, 10, 50, 100, 1000, 10000, 100000, 1000000] as const;
 /** Highest index of WARP_RATES that is allowed while any loaded vessel is force-integrated. */
 export const MAX_PHYSICS_WARP_INDEX = 3;
 /** Fixed physics step (s). */
