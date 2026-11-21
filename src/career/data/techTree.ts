@@ -157,5 +157,5 @@ export const TECH_LAYOUT: Record<string, { col: number; row: number }> = {
   'discretionary-descent': { col: 4, row: 3 },
   'big-picture': { col: 3, row: 5 },
   'firm-footing': { col: 5, row: 4 },
-  'executive-seating': { col: 4, row: 5 },
+  'executive-seating': { col: 5, row: 5 },
 };
