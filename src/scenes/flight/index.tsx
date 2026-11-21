@@ -68,7 +68,6 @@ export function createScene(): Scene {
   };
   let pausedBeforeMenu = false;
   let lastRailsMessage = -Infinity;
-  let hadVessel = false;
 
   const say = (text: string) => {
     model.event.value = { text, seq: ++eventSeq };
@@ -201,7 +200,11 @@ export function createScene(): Scene {
 
       if (!v || !body) {
         if (!menus.ended.value) {
-          menus.ended.value = { memo: hadVessel && ctx.session.record ? ctx.session.lossMemo('lost') : null };
+          // A flight recorded for a vessel that no longer exists ended while this scene was not
+          // up (for example in the map view).
+          const rec = ctx.session.record;
+          const lost = !!rec && !state.vessels.some((x) => x.id === rec.vesselId);
+          menus.ended.value = { memo: lost ? ctx.session.lossMemo('lost') : null };
           setMenu(false);
         }
         sky.draw(width, height, 0, 0, 0);
@@ -213,7 +216,6 @@ export function createScene(): Scene {
       }
       planet.container.visible = true;
       vessels.container.visible = true;
-      hadVessel = true;
 
       // Follow the active vessel's centre of mass. Snap (no easing) when it changes.
       const followKey = `${v.id}@${body.id}`;

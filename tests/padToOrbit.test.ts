@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Autopilot, telemetry } from '../src/app/autopilot';
 import { createWorld } from '../src/core/world';
-import { apoapsisRadius, orbitPeriod, periapsisRadius } from '../src/core/orbit';
+import { apoapsisRadius, orbitPeriod, periapsisRadius, stateToElements } from '../src/core/orbit';
 import type { ControlInput, SimEvent, VesselState, World } from '../src/core/types';
 import { G0, MAX_PHYSICS_WARP_INDEX, NEUTRAL_INPUT, PHYSICS_DT, WARP_RATES } from '../src/core/types';
 import { airPressure } from '../src/core/bodies/atmosphere';
@@ -140,8 +140,11 @@ describe('pad to orbit and back (flagship scripted flight)', () => {
     const v2 = vessel(world)!;
     expect(v2.situation).toBe('rails');
     expect(maxWarp).toBeGreaterThan(MAX_PHYSICS_WARP_INDEX);
-    expect(Math.abs(apoapsisRadius(v2.orbit!) - apoapsisRadius(el0))).toBeLessThan(1);
-    expect(Math.abs(periapsisRadius(v2.orbit!) - periapsisRadius(el0))).toBeLessThan(1);
+    // Re-derived from the propagated position and velocity, not the stored elements.
+    const el10 = stateToElements({ pos: v2.pos, vel: v2.vel }, brindle.mu, world.state.ut);
+    expect(Math.abs(apoapsisRadius(el10) - apoapsisRadius(el0))).toBeLessThan(1);
+    expect(Math.abs(periapsisRadius(el10) - periapsisRadius(el0))).toBeLessThan(1);
+    expect(world.state.ut - (tEnd - 10 * period)).toBeGreaterThanOrEqual(10 * period);
     log({ warpTicks, maxWarp: WARP_RATES[maxWarp] });
     while (world.state.warpIndex > 0) tick(world, { ...NEUTRAL_INPUT, warpStep: -1 }, events);
 

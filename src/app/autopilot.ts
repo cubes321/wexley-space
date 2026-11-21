@@ -42,8 +42,8 @@ export const DEFAULT_ASCENT: AscentPlan = {
   targetPeriapsis: 80_000,
 };
 
-/** Air speed (m/s) below which the parachute is opened (its safe limit is 250 m/s). */
-const CHUTE_SPEED = 220;
+/** The parachute is opened below this fraction of its safe speed. */
+const CHUTE_SPEED_FRACTION = 0.9;
 /** Below this altitude (m), a descent still too fast for the parachute burns retrograde. */
 const BRAKE_ALTITUDE = 12_000;
 
@@ -107,6 +107,16 @@ export class Autopilot {
   private go(phase: AutopilotPhase, ut: number, altitude: number): void {
     this.phase = phase;
     this.log.push({ phase, ut, altitude });
+  }
+
+  /** Air speed (m/s) at which to open the parachutes of the vessel's next stage (0 if none). */
+  private chuteSpeed(v: VesselState): number {
+    let safe = Infinity;
+    for (const p of v.parts) {
+      const chute = this.catalogue[p.defId]?.parachute;
+      if (chute && p.stage === v.nextStage) safe = Math.min(safe, chute.maxSafeSpeed);
+    }
+    return Number.isFinite(safe) ? safe * CHUTE_SPEED_FRACTION : 0;
   }
 
   /** Rotate command that turns the nose to `target` (PD on attitude). */
@@ -192,9 +202,10 @@ export class Autopilot {
 
   /**
    * Controls for coming home from orbit: retrograde burn to a periapsis of `targetPeriapsis`,
-   * then coast, keep retrograde, and open the parachute (the next stage) once slow enough.
+   * then coast, keep retrograde, and open the parachute (the next stage) once slow enough. With
+   * `brake`, a descent still too fast for the parachute low down burns leftover propellant.
    */
-  descend(world: World, targetPeriapsis = 25_000): ControlInput {
+  descend(world: World, targetPeriapsis = 25_000, brake = false): ControlInput {
     const s = world.state;
     const v = s.vessels.find((x) => x.id === s.activeVesselId);
     if (!v) {
@@ -226,12 +237,12 @@ export class Autopilot {
           this.go('landed', s.ut, t.altitude);
           return NEUTRAL_INPUT;
         }
-        if (inAtmosphere(t.body, t.altitude) && t.airSpeed < CHUTE_SPEED && t.altitude < 25_000) {
+        if (inAtmosphere(t.body, t.altitude) && t.airSpeed < this.chuteSpeed(v) && t.altitude < 25_000) {
           this.go('parachute', s.ut, t.altitude);
           return { ...NEUTRAL_INPUT, stage: true, throttleSet: 0 };
         }
         // Too fast for the parachute low down: brake with whatever propellant is left.
-        if (inAtmosphere(t.body, t.altitude) && t.altitude < BRAKE_ALTITUDE) {
+        if (brake && inAtmosphere(t.body, t.altitude) && t.altitude < BRAKE_ALTITUDE) {
           return { ...NEUTRAL_INPUT, throttleSet: 1, sasMode: 'retrograde' };
         }
         return NEUTRAL_INPUT;

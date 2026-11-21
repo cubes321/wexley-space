@@ -368,6 +368,24 @@ describe('saves', () => {
     expect(b.state).toEqual(a.state);
   });
 
+  it('save -> load -> step N matches across rails warp and the Pip SOI entry', () => {
+    const a = fixtureWorld('transfer');
+    const warpUp = (i: number) => input({ warpStep: i % 3 === 0 ? 1 : 0 });
+    for (let i = 0; i < 40; i++) tick(a, warpUp(i));
+    expect(a.state.warpIndex).toBeGreaterThan(MAX_PHYSICS_WARP_INDEX);
+    const b = createWorld(HALDEN_SYSTEM, PART_CATALOGUE, saveFromJson(saveToJson(serialize(a, 'mid-warp'))).world);
+    expect(b.state).toEqual(a.state);
+    const ea: SimEvent[] = [];
+    const eb: SimEvent[] = [];
+    for (let i = 40; i < 100_000 && active(a).situation === 'rails'; i++) {
+      ea.push(...tick(a, warpUp(i)));
+      eb.push(...tick(b, warpUp(i)));
+    }
+    expect(ea.some((e) => e.type === 'soiChanged')).toBe(true);
+    expect(eb).toEqual(ea);
+    expect(b.state).toEqual(a.state);
+  });
+
   it('a snapshot shares nothing with the live world', () => {
     const w = fixtureWorld('orbit');
     const save = serialize(w, 'snap');
