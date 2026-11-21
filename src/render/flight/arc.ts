@@ -73,3 +73,53 @@ export function gridRange(centre: number, half: number, step: number): { k0: num
   if (k1 - k0 + 1 >= n) return { k0, k1: k0 + n - 1, full: true };
   return { k0, k1, full: false };
 }
+
+// --- Other bodies in the sky (Wave 3, S8) ----------------------------------------------------
+
+/**
+ * Where to draw another body seen from the camera: a central projection onto a "sky circle"
+ * `skyPx` pixels from the screen centre. A body whose true on-screen distance `dist * ppm` is
+ * within the sky circle is drawn at its true position and size; beyond it, the body is pulled
+ * in to the circle and scaled by the same factor, so its angular radius (R / d) is exact and
+ * the switch between the two is continuous.
+ */
+export function skyProjection(
+  dist: number,
+  radius: number,
+  ppm: number,
+  skyPx: number,
+): { distPx: number; radiusPx: number; trueScale: boolean } {
+  const truePx = dist * ppm;
+  if (truePx <= skyPx) return { distPx: truePx, radiusPx: radius * ppm, trueScale: true };
+  const k = skyPx / dist;
+  return { distPx: skyPx, radiusPx: radius * k, trueScale: false };
+}
+
+/**
+ * How visible a body is past an occluding disc (the body the camera is near), seen from the
+ * camera: 1 = clear, 0 = hidden, smooth across the limb over the body's own angular radius.
+ * `cx, cy`: camera position relative to the occluder's centre. `ux, uy`: unit direction from
+ * the camera to the body, at distance `dist` with radius `radius`. `occR`: occluder radius.
+ */
+export function skyVisibility(
+  cx: number,
+  cy: number,
+  ux: number,
+  uy: number,
+  dist: number,
+  radius: number,
+  occR: number,
+): number {
+  // Closest approach of the sight line to the occluder's centre.
+  const t = -(cx * ux + cy * uy);
+  if (t <= 0) return 1; // the occluder is behind the camera
+  const closest = Math.hypot(cx + ux * t, cy + uy * t);
+  // A body nearer than where the sight line enters the occluder is in front of it.
+  if (closest < occR && dist < t - Math.sqrt(occR * occR - closest * closest)) return 1;
+  if (dist < t - occR) return 1;
+  const margin = (closest - occR) / t; // how far the sight line clears the limb, as an angle
+  const alpha = Math.max(radius / dist, 1e-4); // the body's angular radius
+  const s = (margin + alpha) / (2 * alpha);
+  const c = s < 0 ? 0 : s > 1 ? 1 : s;
+  return c * c * (3 - 2 * c);
+}

@@ -1,9 +1,13 @@
 import { Container, Graphics } from 'pixi.js';
 import { airDensity } from '../../core/bodies/atmosphere';
-import type { BodyDef, StarSystem } from '../../core/types';
+import type { AtmosphereDef, BodyDef, StarSystem } from '../../core/types';
 
 /**
  * Sky background and stars.
+ *
+ * - Each world's sky follows its atmosphere: Brindle's blue; thick, high-pressure air (Veil,
+ *   Bombast) glows with a deep warm haze towards the horizon; thin air (Ochre) gives a dimmer,
+ *   dusty sky that darkens overhead; airless worlds have a hard black sky.
  *
  * - The sky colour blends from the body's sea-level atmosphere colour to space black by air
  *   density at the camera's altitude (`skyBrightness`). It also fades out as you zoom out far
@@ -29,7 +33,30 @@ export function skyBrightness(body: BodyDef, altitude: number): number {
   // A gentle curve so the sky stays blue through the lower atmosphere, then a soft cut-off
   // just below the top so there is no pop at the hard edge.
   const topFade = smoothstep((atm.height - altitude) / (0.15 * atm.height));
-  return Math.min(1, Math.pow(rel, 0.35)) * topFade;
+  return Math.min(1, Math.pow(rel, 0.35)) * topFade * pressureGlow(atm.seaLevelPressure);
+}
+
+/**
+ * How bright a sky this much air can make (1 for one atmosphere or more): thin air scatters
+ * less light, so Ochre's sky never gets as bright as Brindle's.
+ */
+export function pressureGlow(seaLevelPressure: number): number {
+  return seaLevelPressure >= 1 ? 1 : 0.45 + 0.55 * Math.sqrt(Math.max(0, seaLevelPressure));
+}
+
+/** Haze towards the horizon for an atmosphere: colour and strength (1 = Brindle). Pure. */
+export function hazeFor(atm: AtmosphereDef | null): { colour: number; strength: number; dust: number } {
+  if (!atm) return { colour: 0xffffff, strength: 0, dust: 0 };
+  const p = atm.seaLevelPressure;
+  if (p > 2) {
+    // Thick air: a heavy glow of the sky's own colour, stronger the denser it is.
+    return { colour: mixColour(atm.colour, 0xfff0c8, 0.35), strength: Math.min(4, 1 + Math.log2(p)), dust: 0 };
+  }
+  if (p < 0.5) {
+    // Thin, dusty air: a brownish haze low down and a sky that darkens overhead.
+    return { colour: mixColour(atm.colour, 0xffe2c0, 0.25), strength: 2, dust: 1 - p };
+  }
+  return { colour: 0xffffff, strength: 1, dust: 0 };
 }
 
 /**
@@ -67,10 +94,14 @@ export class SkyRenderer {
   private haze = new Graphics();
   private stars = new Graphics();
   private starsFor = '';
+  /** Atmospheres by sky colour: `draw` is given only the colour, which identifies the world. */
+  private atmospheres = new Map<number, AtmosphereDef>();
 
-  /** `_system` is for body-specific skies (Wave 3, S8); unused so far. */
-  constructor(_system?: StarSystem) {
+  constructor(system?: StarSystem) {
     this.container.addChild(this.bg, this.stars, this.haze);
+    for (const b of Object.values(system?.bodies ?? {})) {
+      if (b.atmosphere && !this.atmospheres.has(b.atmosphere.colour)) this.atmospheres.set(b.atmosphere.colour, b.atmosphere);
+    }
   }
 
   /**
@@ -84,10 +115,19 @@ export class SkyRenderer {
     // A brighter band towards the bottom of the screen, where the horizon usually is.
     this.haze.clear();
     if (brightness > 0.01) {
+      const look = hazeFor(this.atmospheres.get(atmosphereColour) ?? null);
+      const strength = look.strength || 1;
       const bands = 8;
       for (let i = 0; i < bands; i++) {
         const y = height * (0.45 + (0.55 * i) / bands);
-        this.haze.rect(0, y, width, height - y).fill({ color: 0xffffff, alpha: 0.025 * brightness });
+        this.haze.rect(0, y, width, height - y).fill({ color: look.colour, alpha: 0.025 * strength * brightness });
+      }
+      // Thin air: the sky darkens towards the top of the screen.
+      if (look.dust > 0) {
+        for (let i = 0; i < bands; i++) {
+          const y = height * (0.4 - (0.4 * i) / bands);
+          this.haze.rect(0, 0, width, y).fill({ color: SPACE_COLOUR, alpha: 0.05 * look.dust * brightness });
+        }
       }
     }
 

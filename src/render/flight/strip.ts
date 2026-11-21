@@ -16,6 +16,8 @@ export class StripMesh {
   readonly mesh: Mesh;
   private geometry: MeshGeometry;
   private count = -1;
+  private vOuter = NaN;
+  private vInner = NaN;
 
   constructor(texture: Texture = Texture.WHITE) {
     this.geometry = new MeshGeometry({
@@ -37,7 +39,20 @@ export class StripMesh {
     const g = this.geometry;
     if (n !== this.count) {
       this.count = n;
-      const uvs = new Float32Array(n * 4);
+      const idx = new Uint32Array((n - 1) * 6);
+      for (let k = 0; k < n - 1; k++) {
+        const o = 2 * k;
+        idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], 6 * k);
+      }
+      g.positions = new Float32Array(n * 4);
+      g.uvs = new Float32Array(n * 4);
+      g.indices = idx;
+      this.vOuter = NaN; // force the UVs to be written below
+    }
+    if (vOuter !== this.vOuter || vInner !== this.vInner) {
+      this.vOuter = vOuter;
+      this.vInner = vInner;
+      const uvs = g.uvs;
       for (let k = 0; k < n; k++) {
         const u = k / (n - 1);
         uvs[4 * k] = u;
@@ -45,14 +60,7 @@ export class StripMesh {
         uvs[4 * k + 2] = u;
         uvs[4 * k + 3] = vInner;
       }
-      const idx = new Uint32Array((n - 1) * 6);
-      for (let k = 0; k < n - 1; k++) {
-        const o = 2 * k;
-        idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], 6 * k);
-      }
-      g.positions = new Float32Array(n * 4);
-      g.uvs = uvs;
-      g.indices = idx;
+      g.attributes.aUV.buffer.update();
     }
     const pos = g.positions;
     for (let k = 0; k < n; k++) {

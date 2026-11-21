@@ -1,12 +1,15 @@
 import { Container, Graphics } from 'pixi.js';
 import { bodyRotationAngle, terrainHeight } from '../../core/bodies/surface';
-import type { BodyDef, LaunchSite, StarSystem } from '../../core/types';
-import { offsetToScreen, pixiRotationFor, type View, viewRadius } from '../camera';
-import { bandHalfAngle, gridRange, lodLevel, lodStep } from './arc';
+import { bodyAbsoluteState } from '../../core/orbit';
+import type { BodyDef, LaunchSite, StarSystem, Vec2 } from '../../core/types';
+import { offsetToScreen, pixiRotationFor, screenRotation, type View, viewRadius } from '../camera';
+import { bandHalfAngle, gridRange, lodLevel, lodStep, skyProjection, skyVisibility } from './arc';
+import { mixColour } from './sky';
 import { gradientTexture, StripMesh } from './strip';
 
 /**
- * The parent body under the vessel: atmosphere rim, terrain limb and the launch pad.
+ * The parent body under the vessel (atmosphere rim, terrain limb with depth shading, gas-giant
+ * cloud bands, rings, the launch pad) and, behind it, every other body large enough to see.
  *
  * Floating origin: every vertex is computed in doubles relative to the camera and converted to
  * screen pixels before Pixi sees it. Only the arc of the body that can be on screen is drawn,
@@ -17,51 +20,129 @@ import { gradientTexture, StripMesh } from './strip';
  *
  * Terrain samples sit on a fixed body-fixed grid (power-of-two levels, see arc.ts) so they do
  * not slide over the ground as the camera moves: no shimmer.
+ *
+ * Other bodies (the star, the parent planet seen from a moon, moons seen from their planet) are
+ * drawn as lit discs by central projection onto a sky circle (`skyProjection` in arc.ts): right
+ * direction and angular size, hidden behind the parent body's limb.
  */
 
-const lighten = (c: number, f: number): number => {
-  const r = (c >> 16) & 255;
-  const g = (c >> 8) & 255;
-  const b = c & 255;
-  const l = (x: number) => Math.round(x + (255 - x) * f);
-  return (l(r) << 16) | (l(g) << 8) | l(b);
-};
+const lighten = (c: number, f: number): number => mixColour(c, 0xffffff, f);
+const darken = (c: number, f: number): number => mixColour(c, 0x000000, f);
 
 interface Sector {
   /** Screen-space points along the outer edge (surface / top of the band). */
   outer: number[];
-  /** Matching points on the inner edge (same count): an arc far below the screen, or the
-   *  body's centre repeated when the whole body is drawn. */
+  /** Matching points on the inner edge (same count). */
   inner: number[];
   full: boolean;
 }
 
 /** Rim glow across the atmosphere: v = 0 at the ground, 1 at the top. */
 const rimProfile = (v: number): number => 0.85 * Math.pow(1 - v, 2.4);
+/** Ground depth shading: full surface colour at the top (v = 0), fading out with depth. */
+const crustProfile = (v: number): number => 1 - Math.pow(v, 1.6);
+/** Ring opacity across the ring system: v = 0 at the outer edge, 1 at the inner. */
+function ringProfile(v: number): number {
+  const ringlets: [number, number, number][] = [
+    [0.0, 0.12, 0.25],
+    [0.13, 0.4, 0.6],
+    [0.46, 0.78, 0.8], // after the main gap
+    [0.8, 0.9, 0.45],
+    [0.9, 1.0, 0.18],
+  ];
+  for (const [a, b, alpha] of ringlets) {
+    if (v >= a && v <= b) {
+      const edge = Math.min(v - a, b - v) / 0.01;
+      return alpha * Math.min(1, edge) * (0.85 + 0.15 * Math.sin(v * 173));
+    }
+  }
+  return 0;
+}
 
 /** Created once and shared: scene exit destroys display objects, not textures. */
 let rimTexture: ReturnType<typeof gradientTexture> | null = null;
+let crustTexture: ReturnType<typeof gradientTexture> | null = null;
+let ringTexture: ReturnType<typeof gradientTexture> | null = null;
+
+/** Gas-giant cloud bands: depth of each band's top below the cloud tops (fraction of radius). */
+const BAND_DEPTHS = [0.004, 0.011, 0.022, 0.04, 0.065, 0.1, 0.15, 0.22, 0.32, 0.46, 0.62];
+
+/** Band colours derived from the body's colour, cloud tops first. */
+export function bandPalette(c: number): number[] {
+  return [
+    lighten(c, 0.18),
+    darken(c, 0.12),
+    lighten(c, 0.34),
+    mixColour(c, 0xa4502c, 0.45),
+    lighten(c, 0.08),
+    darken(c, 0.24),
+    lighten(c, 0.26),
+    mixColour(c, 0xf1e3c4, 0.45),
+    darken(c, 0.16),
+    lighten(c, 0.12),
+    mixColour(c, 0x8a4a2a, 0.35),
+    lighten(c, 0.2),
+  ];
+}
+
+/**
+ * Wavy band edge in [-1, 1] at a body-fixed angle for band `i`; periodic (integer lobes).
+ * Each band drifts at its own rate (differential rotation), so the bands shear past each other.
+ */
+function bandWave(i: number, a: number, ut: number, rotationPeriod: number): number {
+  const drift = rotationPeriod ? ((2 * Math.PI) / rotationPeriod) * 0.04 * Math.sin(i * 2.3 + 0.5) * ut : 0;
+  const n1 = 9 + ((i * 7) % 13);
+  const n2 = 31 + ((i * 17) % 37);
+  const n3 = 97 + ((i * 29) % 61);
+  const x = a + drift;
+  return 0.55 * Math.sin(n1 * x + i * 1.9) + 0.3 * Math.sin(n2 * x + i * 0.7) + 0.15 * Math.sin(n3 * x + i * 2.3);
+}
+
+const isStar = (b: BodyDef): boolean => b.kind === 'star' || b.parent === null;
 
 export class PlanetRenderer {
   readonly container = new Container();
+  /** Other bodies in the sky, behind everything else here. */
+  private others = new Graphics();
+  private rings: StripMesh;
   private rim: StripMesh;
   private ground = new StripMesh();
+  private crust: StripMesh;
+  private bands: StripMesh[] = [];
+  private bandLayer = new Container();
   private edge = new Graphics();
   private pad: Container;
+  private system: StarSystem | null;
   /** Last terrain sample count (debug / performance notes). */
   samples = 0;
+  /** Other bodies drawn last frame (debug). */
+  skyBodies: string[] = [];
 
-  /** `_system` is for drawing other bodies (Wave 3, S8); unused so far. */
-  constructor(_system?: StarSystem) {
+  constructor(system?: StarSystem) {
+    this.system = system ?? null;
     rimTexture ??= gradientTexture(rimProfile);
+    crustTexture ??= gradientTexture(crustProfile);
+    ringTexture ??= gradientTexture(ringProfile, 512);
     this.rim = new StripMesh(rimTexture);
+    this.crust = new StripMesh(crustTexture);
+    this.rings = new StripMesh(ringTexture);
     this.pad = buildPad();
-    this.container.addChild(this.rim.mesh, this.ground.mesh, this.edge, this.pad);
+    this.container.addChild(
+      this.others,
+      this.rings.mesh,
+      this.rim.mesh,
+      this.ground.mesh,
+      this.crust.mesh,
+      this.bandLayer,
+      this.edge,
+      this.pad,
+    );
   }
 
   /**
    * Draw `body` as seen through `view`. `view.centre` must be in this body's frame.
-   * `rimStrength` (0..1) scales the atmosphere rim (fade it in as the sky goes dark).
+   * `rimStrength` (0..1) scales the atmosphere rim (fade it in as the sky goes dark); it is
+   * 1 - sky brightness, so it also dims other bodies seen through daylight.
    */
   draw(view: View, body: BodyDef, ut: number, launchSite: LaunchSite | null, rimStrength: number): void {
     const rotation = bodyRotationAngle(body, ut);
@@ -72,43 +153,80 @@ export class PlanetRenderer {
     const viewR = viewRadius(view) * 1.05;
     const centreSurface = Math.atan2(cy, cx) - rotation;
     const maxH = body.terrain?.maxHeight ?? 0;
+    const gas = body.kind === 'gas' || (!body.terrain && body.parent !== null);
+    // In the star's own sphere of influence (interplanetary cruise) the star is not ground: it
+    // is drawn as a sky disc like any other body, and there is no limb, rim or pad.
+    const star = isStar(body);
+    const centre = offsetToScreen(view, -cx, -cy);
 
     const push = (r: number, worldAngle: number, out: number[]) => {
       const s = offsetToScreen(view, r * Math.cos(worldAngle) - cx, r * Math.sin(worldAngle) - cy);
       out.push(s.x, s.y);
     };
 
+    /** Closing radius far below the screen; 0 means "draw the whole disc". */
+    const closingRadius = distance - 2 * viewR > 0 ? distance - 2 * viewR : 0;
+
     /**
      * Sample the band between `inner` and `outerR(surfaceAngle)` over the visible arc, on the
-     * fixed body-fixed grid. `rInner` null = close with an arc far below the screen (or the
-     * body's centre when the camera is close enough that the whole body must be drawn).
+     * fixed body-fixed grid. `inner`: a fixed radius, a function of the surface angle, or null
+     * to close with an arc far below the screen (or the body's centre when the camera is close
+     * enough that the whole body must be drawn).
      */
     const sector = (
       rBandMin: number,
       rBandMax: number,
       outerR: (surfaceAngle: number) => number,
-      rInner: number | null,
+      inner: number | ((surfaceAngle: number) => number) | null,
       ppmForLod: number,
     ): Sector | null => {
-      // Closing radius far below the screen; 0 means "draw the whole disc".
-      const rIn = rInner ?? (distance - 2 * viewR > 0 ? distance - 2 * viewR : 0);
+      const rIn = inner === null ? closingRadius : typeof inner === 'number' ? inner : -1;
       const half =
-        rInner === null && rIn === 0 ? Math.PI : bandHalfAngle(distance, viewR, Math.min(rIn, rBandMin), rBandMax);
+        inner === null && rIn === 0
+          ? Math.PI
+          : bandHalfAngle(distance, viewR, rIn >= 0 ? Math.min(rIn, rBandMin) : rBandMin, rBandMax);
       if (half <= 0) return null;
       const step = lodStep(lodLevel(body.radius, ppmForLod));
-      const { k0, k1, full } = gridRange(centreSurface, half, step);
-      const last = full ? k1 + 1 : k1; // close the loop when drawing the whole circle
+      const range = gridRange(centreSurface, half, step);
+      const { full } = range;
+      // A whole circle starts and ends on the far side of the body, where its closing seam
+      // cannot be seen.
+      const shift = full ? Math.round(Math.PI / step) : 0;
+      const k0 = range.k0 + shift;
+      const last = full ? range.k1 + 1 + shift : range.k1; // close the loop for a whole circle
       const outer: number[] = [];
-      const inner: number[] = [];
-      const centre = offsetToScreen(view, -cx, -cy);
+      const innerPts: number[] = [];
       for (let k = k0; k <= last; k++) {
         const a = k * step;
         push(outerR(a), a + rotation, outer);
-        if (rIn > 0) push(rIn, a + rotation, inner);
-        else inner.push(centre.x, centre.y);
+        if (typeof inner === 'function') push(inner(a), a + rotation, innerPts);
+        else if (rIn > 0) push(rIn, a + rotation, innerPts);
+        else innerPts.push(centre.x, centre.y);
       }
-      return { outer, inner, full };
+      return { outer, inner: innerPts, full };
     };
+
+    // --- Other bodies in the sky -------------------------------------------------------------
+    this.drawOthers(view, body, ut, rimStrength);
+
+    // --- Rings: a translucent annulus in the orbital plane ------------------------------------
+    const rings = body.rings;
+    // Only the part of the annulus within two view-radii of the camera, with the texture
+    // coordinate remapped to match, so no vertex lands far off-screen when flying through it.
+    const ringOut = rings ? Math.min(rings.outer, distance + 2 * viewR) : 0;
+    const ringIn = rings ? Math.max(rings.inner, distance - 2 * viewR) : 0;
+    const ringBand =
+      rings && ringOut > ringIn
+        ? sector(ringIn, ringOut, () => ringOut, ringIn, Math.min(view.ppm, 0.05))
+        : null;
+    if (rings && ringBand) {
+      const span = rings.outer - rings.inner;
+      this.rings.set(ringBand.outer, ringBand.inner, (rings.outer - ringOut) / span, (rings.outer - ringIn) / span);
+      this.rings.mesh.tint = rings.colour;
+      this.rings.mesh.alpha = 0.9;
+    } else {
+      this.rings.hide();
+    }
 
     // --- Atmosphere rim: one gradient band from the ground to the top of the atmosphere. ------
     const atm = body.atmosphere;
@@ -123,19 +241,71 @@ export class PlanetRenderer {
       this.rim.hide();
     }
 
-    // --- Terrain ---------------------------------------------------------------------------------
-    const colour = body.terrain?.colour ?? body.colour;
-    const ground = sector(body.radius, body.radius + maxH, (a) => body.radius + terrainHeight(body, a), null, view.ppm);
+    // --- Ground --------------------------------------------------------------------------------
+    const palette = gas ? bandPalette(body.colour) : null;
+    const colour = palette ? palette[0] : body.terrain?.colour ?? body.colour;
+    // Gas giants: cloud tops dip a little below the datum (never above: altitude 0 is the floor).
+    const cloudDip = body.radius * 0.0002;
+    const surfaceR = palette
+      ? (a: number) => body.radius - cloudDip * (0.5 + 0.5 * bandWave(0, a, ut, body.rotationPeriod))
+      : (a: number) => body.radius + terrainHeight(body, a);
+    const ground = star
+      ? null
+      : sector(body.radius - (palette ? cloudDip : 0), body.radius + maxH, surfaceR, null, view.ppm);
     this.samples = ground ? ground.outer.length / 2 : 0;
     this.edge.clear();
     if (ground) {
       this.ground.set(ground.outer, ground.inner);
-      this.ground.mesh.tint = colour;
-      // A lighter edge along the surface itself, constant in pixels.
+      // Rocky ground: a darker body with the surface colour fading in near the top.
+      this.ground.mesh.tint = palette ? colour : darken(colour, 0.42);
       this.edge.poly(ground.outer, false).stroke({ width: 1.5, color: lighten(colour, 0.25), alpha: 0.9 });
     } else {
       this.ground.hide();
     }
+
+    // --- Depth shading under rocky ground ----------------------------------------------------
+    const crustDepth = Math.max(0.05 * body.radius, 3 * maxH);
+    if (ground && !palette && !star) {
+      // Stop the shading band at the closing arc when it would reach far below the screen, and
+      // shorten the gradient to match, so no vertex goes far off-screen.
+      const shallow = closingRadius > 0 && 3 * viewR < crustDepth;
+      const crust = shallow
+        ? sector(body.radius, body.radius + maxH, surfaceR, closingRadius, view.ppm)
+        : sector(body.radius - crustDepth, body.radius + maxH, surfaceR, (a) => surfaceR(a) - crustDepth, view.ppm);
+      if (crust) {
+        const vInner = shallow
+          ? Math.min(1, Math.max(0, (body.radius + maxH / 2 - closingRadius) / crustDepth))
+          : 1;
+        this.crust.set(crust.outer, crust.inner, 0, vInner);
+        this.crust.mesh.tint = colour;
+      } else {
+        this.crust.hide();
+      }
+    } else {
+      this.crust.hide();
+    }
+
+    // --- Gas giant cloud bands -----------------------------------------------------------------
+    let used = 0;
+    if (palette && ground) {
+      for (let i = 0; i < BAND_DEPTHS.length; i++) {
+        const top = body.radius * (1 - BAND_DEPTHS[i]);
+        const below = i + 1 < BAND_DEPTHS.length ? body.radius * (1 - BAND_DEPTHS[i + 1]) : 0;
+        const amp = 0.14 * (top - below) * (i + 1 < BAND_DEPTHS.length ? 1 : 0.2);
+        const band = sector(
+          top - amp,
+          top + amp,
+          (a) => top + amp * bandWave(i + 1, a, ut, body.rotationPeriod),
+          null,
+          Math.min(view.ppm, 0.02),
+        );
+        if (!band) continue;
+        const mesh = this.bandMesh(used++);
+        mesh.set(band.outer, band.inner);
+        mesh.mesh.tint = palette[(i + 1) % palette.length];
+      }
+    }
+    for (let i = used; i < this.bands.length; i++) this.bands[i].hide();
 
     // --- Launch pad ------------------------------------------------------------------------------
     const showPad = !!launchSite && launchSite.bodyId === body.id && view.ppm > 0.08;
@@ -154,6 +324,100 @@ export class PlanetRenderer {
         this.pad.rotation = pixiRotationFor(view, w - Math.PI / 2);
         this.pad.scale.set(view.ppm);
       }
+    }
+  }
+
+  private bandMesh(i: number): StripMesh {
+    while (this.bands.length <= i) {
+      const m = new StripMesh();
+      this.bands.push(m);
+      this.bandLayer.addChild(m.mesh);
+    }
+    return this.bands[i];
+  }
+
+  /**
+   * Every other body that is big enough on screen, as a lit disc in its true direction with
+   * its true angular size. Positions are relative to the camera, in doubles.
+   */
+  private drawOthers(view: View, body: BodyDef, ut: number, rimStrength: number): void {
+    const g = this.others;
+    g.clear();
+    this.skyBodies = [];
+    const system = this.system;
+    if (!system || !system.bodies[body.id]) return;
+    const here = bodyAbsoluteState(system, body.id, ut).pos;
+    const camX = here.x + view.centre.x;
+    const camY = here.y + view.centre.y;
+    const skyPx = 0.4 * Math.min(view.width, view.height);
+    const rot = screenRotation(view);
+    const cr = Math.cos(rot);
+    const sr = Math.sin(rot);
+    // The parent body hides what is behind it, except the star (drawn as a disc here instead).
+    const occR = isStar(body) ? 0 : body.radius + 0.5 * (body.terrain?.maxHeight ?? 0);
+    const root = system.bodies[system.rootId];
+    const rootPos: Vec2 = bodyAbsoluteState(system, root.id, ut).pos;
+
+    for (const other of Object.values(system.bodies)) {
+      if (other.id === body.id && !isStar(other)) continue;
+      const p = bodyAbsoluteState(system, other.id, ut).pos;
+      const dx = p.x - camX;
+      const dy = p.y - camY;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= other.radius * 1.001) continue;
+      const proj = skyProjection(dist, other.radius, view.ppm, skyPx);
+      const star = isStar(other);
+      const extent = proj.radiusPx * (other.rings ? other.rings.outer / other.radius : 1);
+      if (!star && extent < 1.2) continue;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const vis = occR > 0 ? skyVisibility(view.centre.x, view.centre.y, ux, uy, dist, other.radius, occR) : 1;
+      if (vis <= 0.01) continue;
+      // Direction on screen (Pixi: y down).
+      const sx = view.width / 2 + (ux * cr - uy * sr) * proj.distPx;
+      const sy = view.height / 2 - (ux * sr + uy * cr) * proj.distPx;
+      const r = proj.radiusPx;
+      this.skyBodies.push(other.id);
+
+      if (star) {
+        const core = Math.max(2.2, r);
+        g.circle(sx, sy, core * 3.2).fill({ color: other.colour, alpha: 0.06 * vis });
+        g.circle(sx, sy, core * 1.8).fill({ color: other.colour, alpha: 0.14 * vis });
+        g.circle(sx, sy, core).fill({ color: lighten(other.colour, 0.6), alpha: vis });
+        continue;
+      }
+
+      // Daylight washes out planets and moons, though never entirely.
+      const alpha = vis * (0.35 + 0.65 * rimStrength);
+      const k = r / other.radius; // pixels per metre at the body
+
+      if (other.rings) {
+        const mid = ((other.rings.inner + other.rings.outer) / 2) * k;
+        const width = (other.rings.outer - other.rings.inner) * k;
+        g.circle(sx, sy, mid).stroke({ width, color: other.rings.colour, alpha: 0.4 * alpha });
+      }
+      if (other.atmosphere && r > 2) {
+        const halo = Math.max(1, other.atmosphere.height * k * 1.5);
+        g.circle(sx, sy, r + halo).fill({ color: other.atmosphere.colour, alpha: 0.35 * alpha });
+      }
+      const gasOther = other.kind === 'gas';
+      const base = gasOther ? bandPalette(other.colour)[0] : other.colour;
+      g.circle(sx, sy, r).fill({ color: base, alpha });
+      if (gasOther && r > 6) {
+        const pal = bandPalette(other.colour);
+        for (let i = 0; i < BAND_DEPTHS.length; i++) {
+          g.circle(sx, sy, r * (1 - BAND_DEPTHS[i])).fill({ color: pal[(i + 1) % pal.length], alpha });
+        }
+      }
+      // Night side: the half facing away from the star.
+      const sunWorld = Math.atan2(rootPos.y - p.y, rootPos.x - p.x);
+      const sunScreen = -(sunWorld + rot);
+      const a0 = sunScreen + Math.PI / 2;
+      g.moveTo(sx + r * Math.cos(a0), sy + r * Math.sin(a0));
+      g.arc(sx, sy, r, a0, a0 + Math.PI).closePath().fill({
+        color: 0x000000,
+        alpha: 0.62 * alpha,
+      });
     }
   }
 }

@@ -118,8 +118,8 @@ describe('convertFrame', () => {
 
 describe('childBodies', () => {
   it('lists direct children only', () => {
-    expect(childBodies(sys, 'halden').map((b) => b.id)).toEqual(['brindle']);
-    expect(childBodies(sys, 'brindle').map((b) => b.id)).toEqual(['pip']);
+    expect(childBodies(sys, 'halden').map((b) => b.id)).toEqual(['bombast', 'brindle', 'cinder', 'hush', 'ochre', 'veil']);
+    expect(childBodies(sys, 'brindle').map((b) => b.id)).toEqual(['morrow', 'pip']);
     expect(childBodies(sys, 'pip')).toEqual([]);
   });
 });

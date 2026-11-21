@@ -34,11 +34,12 @@ describe('projection', () => {
 describe('zoom', () => {
   it('spans from a couple of kilometres to the whole system', () => {
     const extent = systemExtent(sys);
-    expect(extent).toBeGreaterThan(14e9);
-    expect(extent).toBeLessThan(14.1e9);
+    // Hush's apoapsis: 95 Gm * 1.22.
+    expect(extent).toBeGreaterThan(115.9e9);
+    expect(extent).toBeLessThan(116e9);
     const lim = zoomLimits(800, 600, extent);
-    // Furthest: Brindle's orbit fits on screen.
-    expect(14e9 * lim.min).toBeLessThan(300);
+    // Furthest: Hush's apoapsis fits on screen.
+    expect(115.9e9 * lim.min).toBeLessThan(300);
     // Closest: 2 km to the nearer edge.
     expect(lim.max).toBeCloseTo(300 / 2000);
   });
@@ -50,7 +51,8 @@ describe('zoom', () => {
     expect(wheelZoom(5, 1e6, 1e-9, 10)).toBe(1e-9);
   });
   it('fits a body with moons to its moons, and a moon to its SOI', () => {
-    expect(bodyFitRadius(sys, 'brindle')).toBeCloseTo(11e6 * 1.15);
+    // Brindle's outer moon Morrow: apoapsis 42,000 km * 1.025.
+    expect(bodyFitRadius(sys, 'brindle')).toBeCloseTo(42e6 * 1.025 * 1.15);
     expect(bodyFitRadius(sys, 'pip')).toBeCloseTo(sys.bodies.pip.soiRadius * 0.6);
     expect(fitPpm(800, 600, 1000)).toBe(0.3);
   });
