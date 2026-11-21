@@ -127,8 +127,12 @@ async function boot(): Promise<void> {
   };
   if (fixtureParam) applyFixture(fixtureParam);
   else if (sceneParam === 'flight' || sceneParam === 'map') applyFixture('pad');
-  else if (sceneParam === 'hub' || sceneParam === 'tracking' || sceneParam === 'builder') {
-    if (!session.continueProgramme().ok) session.newProgramme('');
+  let startScene: SceneName = SCENES[sceneParam] ? sceneParam : 'start';
+  if (!fixtureParam && (sceneParam === 'hub' || sceneParam === 'tracking' || sceneParam === 'builder')) {
+    // Resume the programme on file; start one only if there is none. An unreadable save is
+    // never overwritten: the start screen reports it instead.
+    if (session.continueInfo() === null) session.newProgramme('');
+    else if (!session.continueProgramme().ok) startScene = 'start';
   }
 
   // Autosave when the page is hidden or closed (never for a test world: the session skips those).
@@ -230,7 +234,7 @@ async function boot(): Promise<void> {
   (window as unknown as { __wex: typeof debug }).__wex = debug;
 
   // --- Main loop ---------------------------------------------------------------------------------
-  goTo(SCENES[sceneParam] ? sceneParam : 'start');
+  goTo(startScene);
 
   app.ticker.add((ticker) => {
     const realDt = ticker.deltaMS / 1000;

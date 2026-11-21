@@ -77,6 +77,8 @@ export function flightMemo(
   rec: FlightRecord,
   system: StarSystem,
   outcome: { kind: 'recovered' } | { kind: 'lost'; reason: string },
+  /** A closing line on the programme as a whole (flights, vessels in orbit, furthest body). */
+  programmeLine?: string,
 ): Memo {
   const lines: string[] = [];
   if (rec.flightNumber) lines.push(`Programme flight no. ${rec.flightNumber}.`);
@@ -95,6 +97,7 @@ export function flightMemo(
   if (outcome.kind === 'recovered') {
     const home = system.bodies[system.launchSite.bodyId].name;
     lines.push(`Outcome: recovered on ${home}. Crew returned to their desks before the next stand-up.`);
+    if (programmeLine) lines.push(programmeLine);
     return {
       title: 'Flight review',
       subject: `RE: ${rec.vesselName}, post-flight summary`,
@@ -103,6 +106,7 @@ export function flightMemo(
     };
   }
   lines.push(`Outcome: vessel lost (${outcome.reason}). HR has been informed; the parts budget has not.`);
+  if (programmeLine) lines.push(programmeLine);
   return {
     title: 'Incident report',
     subject: `RE: ${rec.vesselName}, unscheduled disassembly`,

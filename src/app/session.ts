@@ -24,7 +24,7 @@ import {
   type Departure,
 } from './programmeOps';
 import { browserStore, MANUAL_SLOTS, SaveStore, slotName, type KeyValueStore, type SlotId, type SlotInfo } from './saves';
-import { observeStats, programmeMemo } from './stats';
+import { observeStats, programmeMemo, programmeSummaryLine } from './stats';
 
 export { STORAGE_KEYS, memoryStore, browserStore, type KeyValueStore } from './saves';
 
@@ -120,12 +120,18 @@ export class GameSession {
     return this.programme !== null;
   }
 
+  /** False when the browser refuses storage: saves last only until the page closes. */
+  get persistent(): boolean {
+    return this.saves.kv.persistent !== false;
+  }
+
   // --- The programme -----------------------------------------------------------------------------
 
   /** Start a fresh programme: an empty world at ut 0. Overwrites the autosave. */
   newProgramme(name: string): void {
     this.world.state = emptyWorldState();
     this.programme = newProgrammeMeta(name, this.home);
+    this.saves.remove('quick'); // F9 must not load the previous programme
     this.clearFlight();
     this.memo.value = null;
     this.lastAutosave = -Infinity;
@@ -137,7 +143,11 @@ export class GameSession {
   renameProgramme(name: string): void {
     if (!this.programme || !name.trim()) return;
     this.programme.name = name.trim().slice(0, 60);
-    this.bump();
+    this.autosave('Programme renamed');
+  }
+
+  private summaryLine(): string | undefined {
+    return this.programme ? programmeSummaryLine(this.programme, this.world.state, this.world.system, this.world.catalogue) : undefined;
   }
 
   /** The programme memo for the hub, or null for a debug world. */
@@ -283,7 +293,7 @@ export class GameSession {
     const r = this.saveToSlot('quick', 'Quicksave');
     if (!r.ok) return r.message;
     this.autosave('Quicksave');
-    return 'Quicksaved. Filed in triplicate.';
+    return this.persistent ? 'Quicksaved. Filed in triplicate.' : 'Quicksaved, but only until the page closes: browser storage is blocked.';
   }
 
   /** Returns a message for the HUD. */
@@ -465,7 +475,7 @@ export class GameSession {
     this.crewed.delete(id);
     if (withMemo) {
       this.memo.value = rec
-        ? flightMemo(rec, this.world.system, { kind: 'recovered' })
+        ? flightMemo(rec, this.world.system, { kind: 'recovered' }, this.summaryLine())
         : {
             title: 'Asset recovery',
             subject: `RE: ${name}, returned to inventory`,
@@ -491,7 +501,7 @@ export class GameSession {
   rename(id: VesselId, name: string): boolean {
     if (!renameVessel(this.world, id, name)) return false;
     if (this.record?.vesselId === id) this.record.vesselName = name.trim().slice(0, 40);
-    this.bump();
+    this.autosave('Vessel renamed');
     return true;
   }
 
@@ -538,6 +548,6 @@ export class GameSession {
 
   /** The memo for a flight that ended with the vessel destroyed. */
   lossMemo(reason: string): Memo | null {
-    return this.record ? flightMemo(this.record, this.world.system, { kind: 'lost', reason }) : null;
+    return this.record ? flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine()) : null;
   }
 }

@@ -231,6 +231,7 @@ export function createHubScene(): Scene {
       backdrop = new Backdrop(ctx.system, 'limb');
       mount.layer.addChild(backdrop.graphics);
       model.message.value = typeof params.message === 'string' ? params.message : null;
+      ctx.session.autosave('At the hub'); // a no-op for a test world
       refresh();
       render(<Hub ctx={ctx} model={model} />, mount.ui);
       offs.push(

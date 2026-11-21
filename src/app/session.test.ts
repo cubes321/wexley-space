@@ -205,6 +205,21 @@ describe('game session: flights and the fleet', () => {
     expect(world.state.vessels).toEqual([]);
     expect(session.memo.value?.subject).toMatch(/Intern One/);
     expect(session.memo.value?.lines[0]).toBe('Programme flight no. 1.');
+    expect(session.memo.value?.lines.at(-1)).toBe('Programme to date: 1 flight, 0 in orbit now, furthest body reached Brindle.');
+  });
+
+  it('a new programme drops the old quicksave, and leaving a vessel cuts its throttle', () => {
+    const { world, session, store } = setup();
+    session.newProgramme('Old');
+    session.launchRocket(STARTER_ROCKET);
+    session.quicksave();
+    expect(store.data.has(STORAGE_KEYS.quick)).toBe(true);
+    world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, throttleSet: 1 });
+    session.leaveFlight();
+    expect(world.state.vessels[0].throttle).toBe(0);
+    session.newProgramme('New');
+    expect(store.data.has(STORAGE_KEYS.quick)).toBe(false);
+    expect(session.quickload()).toBe('No quicksave on file.');
   });
 
   it('leaving a stable vessel keeps it; leaving one in the air warns, and the world loses it', () => {

@@ -16,8 +16,10 @@ import { SWITCH_RANGE } from '../core/world';
  * and nothing else in the UI writes to the state.
  */
 
-/** Stop flying the active vessel. It stays in the world; warp goes back to 1x. */
+/** Stop flying the active vessel: its throttle is cut and it stays in the world; warp back to 1x. */
 export function releaseActiveVessel(world: World): void {
+  const v = world.state.vessels.find((x) => x.id === world.state.activeVesselId);
+  if (v) v.throttle = 0;
   world.state.activeVesselId = null;
   world.state.warpIndex = 0;
 }
@@ -83,7 +85,8 @@ export function assessDeparture(world: World): Departure {
     if (altitudeAt(body, v.pos) < (body.atmosphere?.height ?? 0)) {
       return { kind: 'doomed', reason: `it is still in ${body.name}'s atmosphere`, vessel: v };
     }
-    if (!canEnterRails(v, body, world.catalogue, { rotate: 0, checkAttitude: false })) {
+    // Judged with the throttle cut, as releaseActiveVessel leaves it (solid motors still burn).
+    if (!canEnterRails({ ...v, throttle: 0 }, body, world.catalogue, { rotate: 0, checkAttitude: false })) {
       return { kind: 'doomed', reason: 'it is still under power or too close to the ground', vessel: v };
     }
   }

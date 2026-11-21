@@ -112,6 +112,7 @@ export function createScene(): Scene {
 
   /** Leave the scene: close the menu (restoring the pause flag) first. */
   const leave = (to: 'flight' | 'builder' | 'start' | 'hub' | 'tracking', params: Record<string, unknown> = {}) => {
+    if (menus.leaving.value) ctx.paused = pausedBeforeLeave; // e.g. "Revert to launch instead"
     menus.leaving.value = null;
     setMenu(false);
     ctx.scenes.goTo(to, params);

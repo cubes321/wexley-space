@@ -92,6 +92,14 @@ function km(m: number): string {
   return m >= 10_000 ? `${(m / 1000).toLocaleString('en-GB', { maximumFractionDigits: 0 })} km` : `${Math.round(m).toLocaleString('en-GB')} m`;
 }
 
+/** One line on the programme to date, for the foot of a post-flight memo. */
+export function programmeSummaryLine(meta: ProgrammeMeta, state: WorldState, system: StarSystem, catalogue: PartCatalogue): string {
+  const s = meta.stats;
+  const c = census(state, system, catalogue);
+  const far = system.bodies[furthestBody(s, system)]?.name ?? '?';
+  return `Programme to date: ${plural(s.flightsLaunched, 'flight')}, ${c.inOrbit} in orbit now, furthest body reached ${far}.`;
+}
+
 /** The quarterly-report memo for the hub. */
 export function programmeMemo(meta: ProgrammeMeta, state: WorldState, system: StarSystem, catalogue: PartCatalogue): Memo {
   const s = meta.stats;

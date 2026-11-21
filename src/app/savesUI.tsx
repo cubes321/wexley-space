@@ -103,8 +103,16 @@ export function SavesPanel({
   };
 
   const inHub = mode === 'hub';
+  // Loading or importing replaces the running programme (hub) or the autosave behind "Continue".
+  const replaces = inHub || session.continueInfo() !== null;
+  const replaceLabel = inHub ? 'Discard current?' : 'Replace autosave?';
   return (
     <div class="wxa-saves">
+      {!session.persistent && (
+        <div class="wxa-error" style={{ marginTop: 0, marginBottom: '8px' }}>
+          Browser storage is blocked: saves last only until this page closes. Export to keep them.
+        </div>
+      )}
       {inHub && (
         <input
           class="wxa-input"
@@ -127,9 +135,9 @@ export function SavesPanel({
             });
           }
           items.push({
-            label: armed === `load-${key}` ? 'Discard current?' : 'Load',
+            label: armed === `load-${key}` ? replaceLabel : 'Load',
             disabled: s.status !== 'ok',
-            onClick: guarded(`load-${key}`, inHub, () => load(s.id)),
+            onClick: guarded(`load-${key}`, replaces && (inHub || s.id !== 'auto'), () => load(s.id)),
           });
           return (
             <div class="wxa-slot" key={key} data-slot={key}>
@@ -153,8 +161,8 @@ export function SavesPanel({
         items={[
           ...(inHub ? [{ label: 'Export to file', onClick: doExport }] : []),
           {
-            label: armed === 'import' ? 'Replace current?' : 'Import from file',
-            onClick: guarded('import', inHub, () => void doImport()),
+            label: armed === 'import' ? replaceLabel : 'Import from file',
+            onClick: guarded('import', replaces, () => void doImport()),
           },
         ]}
       />
