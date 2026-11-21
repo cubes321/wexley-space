@@ -1,4 +1,8 @@
 import type { PartCatalogue, PartDef } from '../../core/types';
+import { WAVE1_PARTS } from './catalogue2';
+import { PALETTE, rect, stackNodes, trapezoid } from './shapes';
+
+export { PALETTE } from './shapes';
 
 /**
  * The Wexley parts catalogue.
@@ -10,38 +14,6 @@ import type { PartCatalogue, PartDef } from '../../core/types';
  * Shapes are polygons in part-local metres: origin at the part centre, +y towards the nose.
  * Radial parts (fins) are drawn for the LEFT side: their inner edge is at local +x.
  */
-
-// Wexley corporate palette.
-export const PALETTE = {
-  hull: 0xe9e4d8,
-  hullShade: 0xc9c3b4,
-  orange: 0xf28c28,
-  charcoal: 0x3a3f4b,
-  steel: 0x8d96a6,
-  glass: 0x243447,
-  fabric: 0xf2f0ea,
-} as const;
-
-/** Rectangle polygon centred at (cx, cy). */
-const rect = (w: number, h: number, cx = 0, cy = 0): number[] => [
-  cx - w / 2, cy - h / 2,
-  cx + w / 2, cy - h / 2,
-  cx + w / 2, cy + h / 2,
-  cx - w / 2, cy + h / 2,
-];
-
-/** Symmetric trapezoid: bottom width, top width, between y0 (bottom) and y1 (top). */
-const trapezoid = (bottomW: number, topW: number, y0: number, y1: number): number[] => [
-  -bottomW / 2, y0,
-  bottomW / 2, y0,
-  topW / 2, y1,
-  -topW / 2, y1,
-];
-
-const stackNodes = (h: number) => [
-  { id: 'top', pos: { x: 0, y: h / 2 } },
-  { id: 'bottom', pos: { x: 0, y: -h / 2 } },
-];
 
 const pod: PartDef = {
   id: 'pod-s',
@@ -187,7 +159,8 @@ const fin: PartDef = {
 
 export const STARTER_PARTS: PartDef[] = [pod, parachute, tank, engine, decoupler, fin];
 
-/** Every part in the game, keyed by id. S4 extends this. */
-export const PART_CATALOGUE: PartCatalogue = Object.fromEntries(
-  [...STARTER_PARTS].map((p) => [p.id, p]),
-);
+/** Every part in the game, in palette order. */
+export const ALL_PARTS: PartDef[] = [...STARTER_PARTS, ...WAVE1_PARTS];
+
+/** Every part in the game, keyed by id. */
+export const PART_CATALOGUE: PartCatalogue = Object.fromEntries(ALL_PARTS.map((p) => [p.id, p]));
