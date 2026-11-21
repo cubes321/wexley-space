@@ -137,7 +137,7 @@ describe('engine burning flag (S9)', () => {
     const v = upperStage();
     v.parts.find((p) => p.id === 'engine-u')!.active = true;
     v.throttle = 1;
-    for (const p of v.parts) if (p.resources.liquid) p.resources.liquid = 1;
+    for (const p of v.parts) if (p.resources.liquid) p.resources.liquid = 40; // enough for one half-second step, not two
     const events: SimEvent[] = [];
     burnEngines(v, PART_CATALOGUE, 0, 0.5, 0, events);
     expect(v.parts.find((p) => p.id === 'engine-u')!.burning).toBe(true);

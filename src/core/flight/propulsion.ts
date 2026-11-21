@@ -126,6 +126,8 @@ export function burnEngines(
   for (const { part, spec, sources, hadFuel } of plans) {
     if (hadFuel && propellantIn(sources, spec) <= EMPTY) {
       events.push({ type: 'engineFlameout', ut, vesselId: v.id, partId: part.id });
+      // It pushed for part of this step, but it is out now: it must not show as firing.
+      part.burning = false;
     }
   }
   return out;

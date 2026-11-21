@@ -77,6 +77,8 @@ function railsAttitude(v: VesselState, body: BodyDef, dt: number): void {
 /** Put a vessel on rails at `ut`: fit its orbit to its current state. */
 export function enterRails(v: VesselState, body: BodyDef, ut: number, events: SimEvent[]): void {
   const from = v.situation;
+  // Nothing thrusts on rails, and engines are not stepped there, so the flags cannot go stale.
+  for (const p of v.parts) if (p.burning) p.burning = false;
   v.orbit = stateToElements({ pos: v.pos, vel: v.vel }, body.mu, ut);
   v.situation = 'rails';
   v.landedSurfaceAngle = null;
