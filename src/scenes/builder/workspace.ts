@@ -316,7 +316,13 @@ export function createWorkspace(app: Application, layer: Container, store: Build
     if (g?.mismatch) {
       const m = g.mismatch;
       hint.text = `Wrong size: this part is ${m.partSize}, the node is ${m.nodeSize}. Fit an adapter.`;
-      hint.position.set(pointer.x + 14, pointer.y - 10);
+      // Centred above the pointer, kept in the gap between the two panels.
+      const vw = view().width;
+      const left = Math.min(PANEL_INSETS.left, vw * 0.3) + 8;
+      const right = vw - Math.min(PANEL_INSETS.right, vw * 0.35) - 8;
+      const x = Math.max(left, Math.min(pointer.x - hint.width / 2, right - hint.width));
+      hint.anchor.set(0, 1);
+      hint.position.set(x, Math.max(pointer.y - 28, PANEL_INSETS.top + 16));
       hint.visible = true;
     } else {
       hint.visible = false;
