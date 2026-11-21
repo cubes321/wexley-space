@@ -10,21 +10,32 @@ import type {
   World,
   WorldState,
 } from './types';
-import { THROTTLE_RATE, WARP_RATES } from './types';
+import { MAX_PHYSICS_WARP_INDEX, PHYSICS_DT, THROTTLE_RATE } from './types';
 import { clamp } from './math/vec2';
-import { bodyRotationAngle, surfacePoint, terrainHeight } from './bodies/surface';
 import { vesselFromBlueprint } from './vessel/fromBlueprint';
-import { vesselBounds, vesselMassProps } from './vessel/massProps';
+import { placeOnSurface } from './vessel/surfacePlacement';
+import { fireNextStage } from './vessel/staging';
+import { stepFlight, stepLanded, type StepContext } from './flight/integrate';
 
 /**
- * The World.
+ * The World (S2: flight physics).
  *
- * SESSION 0 PLACEHOLDER: time advances, controls register (throttle, SAS, staging counter,
- * warp index) and landed vessels ride the rotating surface, but there is NO physics: nothing
- * accelerates, burns fuel or orbits. S2 replaces step() with real flight physics; S5 adds rails,
- * time warp limits and SOI changes. `createWorld`, `emptyWorldState` and `placeOnSurface` keep
- * their signatures.
+ * Every vessel is force-integrated (`flight`) or rides the surface (`landed`). There are no
+ * rails yet: a vessel that arrives with `situation === 'rails'` (fixtures) is switched to
+ * `flight` on the next step, and warp is capped at the physics-warp limit. S5 adds rails, high
+ * warp and SOI changes.
+ *
+ * One step:
+ *  1. Warp index (clamped to MAX_PHYSICS_WARP_INDEX), rails -> flight.
+ *  2. The player's controls on the active vessel: throttle, SAS, staging.
+ *  3. Every vessel advances by PHYSICS_DT-sized sub-steps (a larger dt is split up).
+ *  4. Crashed vessels are removed.
+ *
+ * Everything lives in `state` (plain data), so the world can be swapped out between steps and
+ * the same state plus the same inputs always gives the same result.
  */
+
+export { placeOnSurface };
 
 export function emptyWorldState(): WorldState {
   return { ut: 0, vessels: [], activeVesselId: null, warpIndex: 0, nextVesselSeq: 1 };
@@ -32,36 +43,7 @@ export function emptyWorldState(): WorldState {
 
 const SAS_CYCLE: SasMode[] = ['off', 'hold', 'prograde', 'retrograde'];
 
-/**
- * Stand a vessel upright on the terrain at a body-fixed surface angle: sets parent body,
- * position, velocity (co-rotating), attitude and the landed fields. Mutates `vessel`.
- */
-export function placeOnSurface(
-  vessel: VesselState,
-  system: StarSystem,
-  catalogue: PartCatalogue,
-  bodyId: string,
-  surfaceAngle: number,
-  ut: number,
-): void {
-  const body = system.bodies[bodyId];
-  if (!body) throw new Error(`Unknown body: ${bodyId}`);
-  const { com } = vesselMassProps(vessel.parts, catalogue);
-  const { minY } = vesselBounds(vessel.parts, catalogue);
-  // The lowest point of the vessel rests on the terrain; the centre of mass sits above it.
-  const comHeight = terrainHeight(body, surfaceAngle) + (com.y - minY);
-  const sv = surfacePoint(body, surfaceAngle, ut, comHeight);
-  vessel.parentBodyId = bodyId;
-  vessel.situation = 'landed';
-  vessel.pos = sv.pos;
-  vessel.vel = sv.vel;
-  vessel.angle = surfaceAngle + bodyRotationAngle(body, ut) - Math.PI / 2;
-  vessel.angVel = 0;
-  vessel.orbit = null;
-  vessel.landedSurfaceAngle = surfaceAngle;
-}
-
-class PlaceholderWorld implements World {
+class FlightWorld implements World {
   state: WorldState;
 
   constructor(
@@ -74,45 +56,68 @@ class PlaceholderWorld implements World {
 
   step(dt: number, input: ControlInput): SimEvent[] {
     const events: SimEvent[] = [];
+    if (!(dt > 0)) return events;
     const s = this.state;
 
+    this.applyWarp(input, events);
+    for (const v of s.vessels) {
+      if (v.situation === 'rails') {
+        v.situation = 'flight';
+        v.orbit = null;
+        events.push({ type: 'situationChanged', ut: s.ut, vesselId: v.id, from: 'rails', to: 'flight' });
+      }
+    }
+
+    const active = s.vessels.find((v) => v.id === s.activeVesselId);
+    if (active) this.applyControls(active, input, dt, events);
+
+    const n = Math.max(1, Math.ceil(dt / PHYSICS_DT - 1e-9));
+    const h = dt / n;
+    const start = s.ut;
+    for (let i = 0; i < n; i++) {
+      this.physicsStep(h, input.rotate, events);
+      s.ut = start + (i + 1) * h;
+    }
+    return events;
+  }
+
+  private applyWarp(input: ControlInput, events: SimEvent[]): void {
+    const s = this.state;
+    if (s.warpIndex > MAX_PHYSICS_WARP_INDEX) {
+      s.warpIndex = MAX_PHYSICS_WARP_INDEX;
+      events.push({ type: 'warpChanged', ut: s.ut, warpIndex: s.warpIndex, reason: 'rails warp not available' });
+    }
     if (input.warpStep !== 0) {
-      const next = clamp(s.warpIndex + input.warpStep, 0, WARP_RATES.length - 1);
+      const next = clamp(s.warpIndex + input.warpStep, 0, MAX_PHYSICS_WARP_INDEX);
       if (next !== s.warpIndex) {
         s.warpIndex = next;
         events.push({ type: 'warpChanged', ut: s.ut, warpIndex: next, reason: 'player' });
       }
     }
+  }
 
-    const active = s.vessels.find((v) => v.id === s.activeVesselId);
-    if (active) {
-      if (input.throttleSet !== null) active.throttle = clamp(input.throttleSet, 0, 1);
-      active.throttle = clamp(active.throttle + input.throttleRate * THROTTLE_RATE * dt, 0, 1);
-      if (input.sasMode !== null) active.sasMode = input.sasMode;
-      if (input.sasCycle) {
-        active.sasMode = SAS_CYCLE[(SAS_CYCLE.indexOf(active.sasMode) + 1) % SAS_CYCLE.length];
-      }
-      if (active.sasMode === 'hold' && (input.sasCycle || input.sasMode === 'hold')) {
-        active.sasTarget = active.angle;
-      }
-      if (input.stage) {
-        const lastStage = active.parts.reduce((m, p) => Math.max(m, p.stage), -1);
-        if (active.nextStage <= lastStage) {
-          events.push({ type: 'staged', ut: s.ut, vesselId: active.id, stage: active.nextStage });
-          for (const p of active.parts) if (p.stage === active.nextStage) p.active = true;
-          active.nextStage += 1;
-        }
-      }
+  private applyControls(v: VesselState, input: ControlInput, dt: number, events: SimEvent[]): void {
+    if (input.throttleSet !== null) v.throttle = clamp(input.throttleSet, 0, 1);
+    v.throttle = clamp(v.throttle + clamp(input.throttleRate, -1, 1) * THROTTLE_RATE * dt, 0, 1);
+    if (input.sasMode !== null) v.sasMode = input.sasMode;
+    if (input.sasCycle) v.sasMode = SAS_CYCLE[(SAS_CYCLE.indexOf(v.sasMode) + 1) % SAS_CYCLE.length];
+    if (v.sasMode === 'hold' && (input.sasCycle || input.sasMode === 'hold')) v.sasTarget = v.angle;
+    if (input.stage) fireNextStage(this.state, v, this.catalogue, events);
+  }
+
+  private physicsStep(h: number, rotate: number, events: SimEvent[]): void {
+    const s = this.state;
+    const ctx: StepContext = { system: this.system, catalogue: this.catalogue, events };
+    const removed = new Set<VesselId>();
+    for (const v of [...s.vessels]) {
+      const r = v.id === s.activeVesselId ? clamp(rotate, -1, 1) : 0;
+      const outcome = v.situation === 'landed' ? stepLanded(v, h, r, ctx, s.ut) : stepFlight(v, h, r, ctx, s.ut);
+      if (outcome === 'removed') removed.add(v.id);
     }
-
-    s.ut += dt;
-
-    for (const v of s.vessels) {
-      if (v.situation === 'landed' && v.landedSurfaceAngle !== null) {
-        placeOnSurface(v, this.system, this.catalogue, v.parentBodyId, v.landedSurfaceAngle, s.ut);
-      }
+    if (removed.size > 0) {
+      s.vessels = s.vessels.filter((v) => !removed.has(v.id));
+      if (s.activeVesselId !== null && removed.has(s.activeVesselId)) s.activeVesselId = null;
     }
-    return events;
   }
 
   spawnOnPad(blueprint: Blueprint): VesselId {
@@ -134,5 +139,5 @@ export function createWorld(
   catalogue: PartCatalogue,
   state: WorldState = emptyWorldState(),
 ): World {
-  return new PlaceholderWorld(system, catalogue, state);
+  return new FlightWorld(system, catalogue, state);
 }
