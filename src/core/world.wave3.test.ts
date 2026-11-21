@@ -3,8 +3,24 @@ import { loadFixture } from '../app/fixtures';
 import { PART_CATALOGUE } from '../data/parts';
 import { STARTER_ROCKET } from '../data/starterRocket';
 import { HALDEN_SYSTEM } from '../data/system';
-import { NEUTRAL_INPUT, PHYSICS_DT } from './types';
-import { createWorld } from './world';
+import type { ControlInput, ManeuverNode, SimEvent, VesselState, World } from './types';
+import { MAX_PHYSICS_WARP_INDEX, NEUTRAL_INPUT, PHYSICS_DT, WARP_RATES } from './types';
+import { createWorld, NODE_WARP_REASON, WARP_REFUSED_PREFIX } from './world';
+import { nodeAttitude } from './flight/control';
+import {
+  apoapsisRadius,
+  NODE_MISSED_AFTER,
+  NODE_WARP_LEAD,
+  nodeBurnVector,
+  nodeDeltaV,
+  nodeTiming,
+  orbitPeriod,
+  periapsisRadius,
+  predictWithNodes,
+  stateToElements,
+  vesselPropulsion,
+} from './orbit';
+import { saveFromJson, saveToJson, serialize } from './save';
 
 /** The two world methods added before Wave 3. S7 owns this file from Wave 3. */
 
@@ -77,5 +93,196 @@ describe('switchVessel', () => {
     expect(world.switchVessel(dropped.id)).toBe(true);
     expect(world.state.activeVesselId).toBe(dropped.id);
     expect(active.throttle).toBe(0);
+  });
+});
+
+// --- Manoeuvre nodes (S7) ------------------------------------------------------------------------
+
+const input = (over: Partial<ControlInput> = {}): ControlInput => ({ ...NEUTRAL_INPUT, ...over });
+const orbitWorld = (): World => createWorld(HALDEN_SYSTEM, PART_CATALOGUE, loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE));
+const activeOf = (w: World): VesselState => w.state.vessels.find((v) => v.id === w.state.activeVesselId)!;
+const brindle = HALDEN_SYSTEM.bodies.brindle;
+
+/** One wall-clock tick the way src/app/loop.ts does it. */
+function tick(w: World, inp: ControlInput = NEUTRAL_INPUT): SimEvent[] {
+  const idx = w.state.warpIndex;
+  if (idx <= MAX_PHYSICS_WARP_INDEX) {
+    const out: SimEvent[] = [];
+    for (let i = 0; i < WARP_RATES[idx]; i++) out.push(...w.step(PHYSICS_DT, i === 0 ? inp : { ...inp, warpStep: 0 }));
+    return out;
+  }
+  return w.step(PHYSICS_DT * WARP_RATES[idx], inp);
+}
+
+const node = (ut: number, prograde: number, radial = 0, id = 'n1'): ManeuverNode => ({ id, ut, prograde, radial });
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Where warp must stop for the vessel's first node. */
+function stopUt(w: World): number {
+  const v = activeOf(w);
+  return nodeTiming(v.nodes![0], vesselPropulsion(v, PART_CATALOGUE)).burnStartUt - NODE_WARP_LEAD;
+}
+
+describe('SAS node mode', () => {
+  it('T offers node only while the vessel has a node', () => {
+    const w = orbitWorld();
+    const cycle = () => {
+      const seen: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        w.step(PHYSICS_DT, input({ sasCycle: true }));
+        seen.push(activeOf(w).sasMode);
+      }
+      return seen;
+    };
+    activeOf(w).sasMode = 'off';
+    expect(cycle()).toEqual(['hold', 'prograde', 'retrograde', 'off', 'hold', 'prograde']);
+    w.setManeuverNodes(activeOf(w).id, [node(w.state.ut + 1000, 50)]);
+    activeOf(w).sasMode = 'off';
+    expect(cycle()).toEqual(['hold', 'prograde', 'retrograde', 'node', 'off', 'hold']);
+  });
+
+  it('points along the node burn, and holds the current attitude with no node', () => {
+    const w = orbitWorld();
+    const v = activeOf(w);
+    const period = orbitPeriod(v.orbit!, brindle.mu);
+    // A quarter orbit on (counter-clockwise from the top) radial out is world -x.
+    w.setManeuverNodes(v.id, [node(w.state.ut + period / 4, 0, 40)]);
+    w.step(PHYSICS_DT, input({ sasMode: 'node' }));
+    const want = nodeAttitude(activeOf(w), brindle, w.state.ut)!;
+    // Nose along world -x is attitude +pi/2.
+    expect(wrap(want - Math.PI / 2)).toBeCloseTo(0, 6);
+    expect(activeOf(w).sasTarget).toBeCloseTo(want, 6);
+
+    const w2 = orbitWorld();
+    activeOf(w2).angle = 0.3;
+    w2.step(PHYSICS_DT, input({ sasMode: 'node' }));
+    expect(activeOf(w2).sasMode).toBe('node');
+    expect(activeOf(w2).sasTarget).toBeCloseTo(0.3, 9);
+  });
+});
+
+describe('time warp and nodes', () => {
+  it('eases down ahead of the burn start, stops exactly there at 1x, and never skips it', () => {
+    const w = orbitWorld();
+    const v = activeOf(w);
+    const period = orbitPeriod(v.orbit!, brindle.mu);
+    w.setManeuverNodes(v.id, [node(w.state.ut + 3 * period, 200)]);
+    const stop = stopUt(w);
+    const events: SimEvent[] = [];
+    let maxIdx = 0;
+    for (let i = 0; i < 200_000 && w.state.ut < stop; i++) {
+      const prev = w.state.ut;
+      events.push(...tick(w, input({ warpStep: i < 30 ? 1 : 0 })));
+      maxIdx = Math.max(maxIdx, w.state.warpIndex);
+      expect(w.state.ut).toBeLessThanOrEqual(stop + 1e-9);
+      expect(w.state.ut).toBeGreaterThan(prev);
+    }
+    expect(maxIdx).toBeGreaterThan(MAX_PHYSICS_WARP_INDEX + 1);
+    expect(w.state.ut).toBeCloseTo(stop, 6);
+    expect(w.state.warpIndex).toBe(0);
+    const warps = events.filter((e) => e.type === 'warpChanged');
+    const last = warps[warps.length - 1];
+    expect(last).toMatchObject({ type: 'warpChanged', warpIndex: 0, reason: NODE_WARP_REASON });
+    expect(NODE_WARP_REASON.startsWith(WARP_REFUSED_PREFIX)).toBe(false);
+    expect(warps.some((e) => e.type === 'warpChanged' && e.reason === 'manoeuvre node ahead')).toBe(true);
+    // Once there, the player may warp on (past the stop) if they choose.
+    tick(w, input({ warpStep: 1 }));
+    expect(w.state.warpIndex).toBe(1);
+  });
+
+  it('stops for the node at physics warp too', () => {
+    const w = orbitWorld();
+    w.setManeuverNodes(activeOf(w).id, [node(w.state.ut + 40, 100)]);
+    const stop = stopUt(w);
+    for (let i = 0; i < 3; i++) tick(w, input({ warpStep: 1 }));
+    expect(w.state.warpIndex).toBe(3);
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 10_000 && w.state.warpIndex > 0; i++) events.push(...tick(w));
+    // The drop happens exactly there (the rest of that tick then runs at 1x).
+    const drop = events.find((e) => e.type === 'warpChanged')!;
+    expect(drop).toMatchObject({ warpIndex: 0, reason: NODE_WARP_REASON });
+    expect(drop.ut).toBeCloseTo(stop, 9);
+  });
+});
+
+describe('node execution', () => {
+  it('a scripted burn (SAS node, throttle until done) ends within 1% of the planned apoapsis and removes the node', () => {
+    const w = orbitWorld();
+    const v = activeOf(w);
+    const ut0 = w.state.ut;
+    const period = orbitPeriod(v.orbit!, brindle.mu);
+    const planned = node(ut0 + period / 3, 300, 20);
+    w.setManeuverNodes(v.id, [planned]);
+    const plan = predictWithNodes(HALDEN_SYSTEM, 'brindle', { pos: v.pos, vel: v.vel }, ut0, [planned], 4);
+    const plannedAp = apoapsisRadius(plan.after[0].patches[0].elements) - brindle.radius;
+    const plannedPe = periapsisRadius(plan.after[0].patches[0].elements) - brindle.radius;
+
+    // Point at the node and warp up to it.
+    tick(w, input({ sasMode: 'node' }));
+    for (let i = 0; i < 100_000 && w.state.ut < stopUt(w) - 1e-6; i++) tick(w, input({ warpStep: i % 5 === 0 ? 1 : 0 }));
+    expect(w.state.warpIndex).toBe(0);
+
+    // Wait for the burn start, then burn, easing off as the node runs out.
+    const start = nodeTiming(activeOf(w).nodes![0], vesselPropulsion(activeOf(w), PART_CATALOGUE)).burnStartUt;
+    for (let i = 0; i < 60 * 60 && w.state.ut < start; i++) tick(w);
+    const dir0 = Math.atan2(plan.after[0].burn.y, plan.after[0].burn.x);
+    let directionDrift = 0;
+    let ticks = 0;
+    while ((activeOf(w).nodes?.length ?? 0) > 0 && ticks++ < 60 * 120) {
+      const cur = activeOf(w);
+      const n = cur.nodes![0];
+      const b = nodeBurnVector({ pos: cur.pos, vel: cur.vel }, brindle.mu, w.state.ut, n);
+      directionDrift = Math.max(directionDrift, Math.abs(wrap(Math.atan2(b.y, b.x) - dir0)));
+      tick(w, input({ throttleSet: Math.min(1, nodeDeltaV(n) / 40) }));
+    }
+    tick(w, input({ throttleSet: 0 }));
+    const after = activeOf(w);
+    expect(after.nodes).toEqual([]);
+    expect(after.sasMode).toBe('hold');
+    // The burn kept pointing the planned way.
+    expect(directionDrift).toBeLessThan(0.02);
+    const el = stateToElements({ pos: after.pos, vel: after.vel }, brindle.mu, w.state.ut);
+    const ap = apoapsisRadius(el) - brindle.radius;
+    const pe = periapsisRadius(el) - brindle.radius;
+    expect(Math.abs(ap - plannedAp) / plannedAp).toBeLessThan(0.01);
+    expect(Math.abs(pe - plannedPe) / plannedPe).toBeLessThan(0.02);
+  });
+
+  it('thrust long before the burn does not count, and a missed node is dropped', () => {
+    const w = orbitWorld();
+    const ut0 = w.state.ut;
+    w.setManeuverNodes(activeOf(w).id, [node(ut0 + 1500, 100)]);
+    w.step(PHYSICS_DT, input({ throttleSet: 1 }));
+    for (let i = 0; i < 30; i++) w.step(PHYSICS_DT, NEUTRAL_INPUT);
+    w.step(PHYSICS_DT, input({ throttleSet: 0 }));
+    expect(activeOf(w).nodes![0].prograde).toBe(100);
+    // Coast past it: kept for NODE_MISSED_AFTER after the burn would have ended, then dropped.
+    const t = nodeTiming(activeOf(w).nodes![0], vesselPropulsion(activeOf(w), PART_CATALOGUE));
+    const end = ut0 + 1500 + t.burnTime! / 2;
+    while (w.state.ut < end + NODE_MISSED_AFTER - 5) w.step(Math.min(5, end + NODE_MISSED_AFTER - 5 - w.state.ut), NEUTRAL_INPUT);
+    expect(activeOf(w).nodes).toHaveLength(1);
+    w.step(10, NEUTRAL_INPUT);
+    expect(activeOf(w).nodes).toEqual([]);
+  });
+
+  it('save -> load mid-burn gives the same result as carrying on', () => {
+    const w = orbitWorld();
+    w.setManeuverNodes(activeOf(w).id, [node(w.state.ut + 15, 150, -10), node(w.state.ut + 4000, 30, 0, 'n2')]);
+    w.step(PHYSICS_DT, input({ sasMode: 'node' }));
+    for (let i = 0; i < 60 * 12; i++) w.step(PHYSICS_DT, NEUTRAL_INPUT);
+    w.step(PHYSICS_DT, input({ throttleSet: 1 }));
+    for (let i = 0; i < 60; i++) w.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(nodeDeltaV(activeOf(w).nodes![0])).toBeLessThan(140);
+    const b = createWorld(HALDEN_SYSTEM, PART_CATALOGUE, saveFromJson(saveToJson(serialize(w, 'mid-burn'))).world);
+    expect(b.state).toEqual(w.state);
+    expect(activeOf(b).nodes).toHaveLength(2);
+    const ea: SimEvent[] = [];
+    const eb: SimEvent[] = [];
+    for (let i = 0; i < 60 * 4; i++) {
+      ea.push(...w.step(PHYSICS_DT, NEUTRAL_INPUT));
+      eb.push(...b.step(PHYSICS_DT, NEUTRAL_INPUT));
+    }
+    expect(eb).toEqual(ea);
+    expect(b.state).toEqual(w.state);
   });
 });

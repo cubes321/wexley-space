@@ -3,6 +3,7 @@ import { inAtmosphere } from '../bodies/atmosphere';
 import { altitudeAt, surfaceVelocityAt } from '../bodies/surface';
 import { clamp, wrapAngle } from '../math/vec2';
 import { getPartDef } from '../vessel/massProps';
+import { nodeBurnVector } from '../orbit';
 import {
   SAS_ATTITUDE_GAIN,
   SAS_BRAKE_FRACTION,
@@ -47,10 +48,16 @@ export function progradeReference(v: VesselState, body: BodyDef): Vec2 {
 /**
  * Attitude SAS wants right now, or null for "just stop turning" (SAS off is handled by the
  * caller; prograde with no meaningful velocity returns null).
+ *
+ * 'node' (S7) points along the next manoeuvre node's burn direction. Working that out needs the
+ * time, which this function is not given, so the world writes the node's attitude into
+ * `sasTarget` every step (`World.step`, see `nodeAttitude`); with no node left it holds whatever
+ * `sasTarget` was last set to, i.e. it falls back to hold.
  */
 export function sasTargetAngle(v: VesselState, body: BodyDef): number | null {
   switch (v.sasMode) {
     case 'hold':
+    case 'node':
       return v.sasTarget;
     case 'prograde':
     case 'retrograde': {
@@ -62,6 +69,18 @@ export function sasTargetAngle(v: VesselState, body: BodyDef): number | null {
     default:
       return null;
   }
+}
+
+/**
+ * Attitude that points the nose along the vessel's next manoeuvre node's burn (S7), or null
+ * when it has no node (or the node has no delta-v left to point along).
+ */
+export function nodeAttitude(v: VesselState, body: BodyDef, ut: number): number | null {
+  const node = v.nodes?.[0];
+  if (!node) return null;
+  const b = nodeBurnVector({ pos: v.pos, vel: v.vel }, body.mu, ut, node);
+  if (!(Math.hypot(b.x, b.y) > 1e-9)) return null;
+  return angleOfDirection(b);
 }
 
 /**

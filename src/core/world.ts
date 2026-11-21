@@ -6,6 +6,7 @@ import type {
   SasMode,
   SimEvent,
   StarSystem,
+  StateVector,
   VesselId,
   VesselState,
   World,
@@ -34,6 +35,20 @@ import {
   type RailsEvent,
 } from './flight/rails';
 import { DEBRIS_RANGE, MAX_EVENTS_PER_STEP, WARP_ALTITUDE_RADII, WARP_LOOKAHEAD_TICKS } from './flight/constants';
+import { nodeAttitude } from './flight/control';
+import {
+  componentsIn,
+  elementsToState,
+  NODE_DONE_DV,
+  NODE_EXEC_EARLY,
+  NODE_MISSED_AFTER,
+  NODE_WARP_LEAD,
+  nodeBurnVector,
+  nodeFrameOn,
+  nodeTiming,
+  stateToElements,
+  vesselPropulsion,
+} from './orbit';
 
 /**
  * The World (S2 flight physics, S5 rails / warp / SOI).
@@ -58,6 +73,20 @@ import { DEBRIS_RANGE, MAX_EVENTS_PER_STEP, WARP_ALTITUDE_RADII, WARP_LOOKAHEAD_
  *     rails when eligible, and debris that is neither near the active vessel nor able to go on
  *     rails is removed.
  *
+ * Manoeuvre nodes (S7), `vessel.nodes`, earliest first:
+ *  - SAS 'node' points along the first node's burn: each step the world writes that attitude into
+ *    `sasTarget` (control.ts cannot, it is not given the time). `T` offers 'node' only when the
+ *    vessel has a node. When a node is completed SAS switches to 'hold'.
+ *  - Execution: while a vessel's engines push, from NODE_EXEC_EARLY before the first node's burn
+ *    start, the delta-v actually applied (velocity change minus what coasting would have done)
+ *    is projected on the burn direction and taken off the node; prograde and radial shrink by the
+ *    same factor and are re-expressed so the burn keeps its direction in space as the orbit
+ *    changes. Under NODE_DONE_DV left, the node is removed. A node NODE_MISSED_AFTER past its
+ *    burn's end with the engines quiet is dropped as missed.
+ *  - Warp: any warp above 1x eases down ahead of, and stops exactly at, NODE_WARP_LEAD seconds
+ *    before the active vessel's first node's burn start (half the estimated burn time before the
+ *    node), dropping to 1x. The step ends there.
+ *
  * Everything lives in `state` (plain JSON data): nothing derived is cached on the world, so a
  * state can be saved, loaded or swapped out between steps and give the same results.
  */
@@ -69,6 +98,10 @@ export function emptyWorldState(): WorldState {
 }
 
 const SAS_CYCLE: SasMode[] = ['off', 'hold', 'prograde', 'retrograde'];
+/** 'node' joins the T cycle only while the vessel has a node. */
+const SAS_CYCLE_WITH_NODE: SasMode[] = [...SAS_CYCLE, 'node'];
+/** warpChanged reason when warp stops ahead of a node's burn. */
+export const NODE_WARP_REASON = `manoeuvre node: burn starts in ${NODE_WARP_LEAD} s`;
 const RAILS_WARP_MIN = MAX_PHYSICS_WARP_INDEX + 1;
 const MAX_WARP_INDEX = WARP_RATES.length - 1;
 /** Most physics time one step may integrate (s): the highest physics-warp tick. */
@@ -130,9 +163,11 @@ class FlightWorld implements World {
     const rotate = clamp(input.rotate, -1, 1);
 
     const active = this.active();
+    this.updateNodeAttitudes();
     if (active) this.applyControls(active, input, rotate, dt, events);
     this.requestWarp(input.warpStep, events);
-    this.limitWarp(events);
+    const nodeStop = this.nodeWarpStop();
+    this.limitWarp(events, nodeStop);
 
     let physicsTime = 0;
     let eventsHandled = 0;
@@ -142,8 +177,15 @@ class FlightWorld implements World {
       let t1 = physics ? Math.min(endUt, s.ut + PHYSICS_DT) : endUt;
       if (endUt - t1 < 1e-9 * Math.max(1, Math.abs(endUt))) t1 = endUt;
 
-      const hit = eventsHandled < MAX_EVENTS_PER_STEP ? this.earliestRailsEvent(s.ut, t1) : null;
+      let hit = eventsHandled < MAX_EVENTS_PER_STEP ? this.earliestRailsEvent(s.ut, t1) : null;
       if (hit) t1 = hit.ev.ut;
+      // Never warp past the point ahead of a node's burn: stop there at 1x.
+      const nodeHit =
+        nodeStop !== null && s.warpIndex > 0 && nodeStop > s.ut && nodeStop <= t1 && (!hit || nodeStop < hit.ev.ut);
+      if (nodeHit) {
+        t1 = nodeStop;
+        hit = null;
+      }
 
       const h = t1 - s.ut;
       if (h > 0) this.advance(t1, rotate, events);
@@ -155,10 +197,15 @@ class FlightWorld implements World {
         eventsHandled++;
         stop = this.handleRailsEvent(hit.vessel, hit.ev, events);
       }
+      if (nodeHit) {
+        this.setWarp(0, NODE_WARP_REASON, events);
+        stop = true;
+      }
       this.afterSegment(rotate, events);
       if (stop) break;
-      if (!hit && h <= 0) break; // no progress possible (should not happen)
+      if (!hit && !nodeHit && h <= 0) break; // no progress possible (should not happen)
     }
+    this.dropMissedNodes();
 
     // The mission clock starts at lift-off: a vessel that has never left the ground keeps
     // launchUt equal to the current time.
@@ -175,9 +222,17 @@ class FlightWorld implements World {
     const body = this.body(v);
     if (input.throttleSet !== null) v.throttle = clamp(input.throttleSet, 0, 1);
     v.throttle = clamp(v.throttle + clamp(input.throttleRate, -1, 1) * THROTTLE_RATE * dt, 0, 1);
+    const modeBefore = v.sasMode;
     if (input.sasMode !== null) v.sasMode = input.sasMode;
-    if (input.sasCycle) v.sasMode = SAS_CYCLE[(SAS_CYCLE.indexOf(v.sasMode) + 1) % SAS_CYCLE.length];
+    if (input.sasCycle) {
+      const cycle = v.nodes && v.nodes.length > 0 ? SAS_CYCLE_WITH_NODE : SAS_CYCLE;
+      v.sasMode = cycle[(cycle.indexOf(v.sasMode) + 1) % cycle.length];
+    }
     if (v.sasMode === 'hold' && (input.sasCycle || input.sasMode === 'hold')) v.sasTarget = v.angle;
+    if (v.sasMode === 'node' && modeBefore !== 'node') {
+      // Point at the node; with none, hold the current attitude.
+      v.sasTarget = nodeAttitude(v, body, s.ut) ?? v.angle;
+    }
 
     if (v.situation === 'rails') {
       const lastStage = v.parts.reduce((m, p) => Math.max(m, p.stage), -1);
@@ -266,8 +321,8 @@ class FlightWorld implements World {
     }
   }
 
-  /** Automatic warp drops at the start of a step. */
-  private limitWarp(events: SimEvent[]): void {
+  /** Automatic warp drops at the start of a step. `nodeStop`: see nodeWarpStop. */
+  private limitWarp(events: SimEvent[], nodeStop: number | null): void {
     const s = this.state;
     if (s.warpIndex <= MAX_PHYSICS_WARP_INDEX) return;
     const blocker = this.railsWarpBlocker();
@@ -286,7 +341,85 @@ class FlightWorld implements World {
       while (idx > RAILS_WARP_MIN && ev.ut - s.ut < window(WARP_RATES[idx])) idx--;
       if (idx < s.warpIndex) reason = railsEventReason(this.system, active, ev);
     }
+    if (nodeStop !== null && nodeStop > s.ut) {
+      const before = idx;
+      while (idx > RAILS_WARP_MIN && nodeStop - s.ut < window(WARP_RATES[idx])) idx--;
+      if (idx < before && idx < s.warpIndex) reason = 'manoeuvre node ahead';
+    }
     this.setWarp(Math.max(idx, RAILS_WARP_MIN), reason, events);
+  }
+
+  // --- Manoeuvre nodes ------------------------------------------------------------------------------
+
+  /** When warp must stop for the active vessel's first node (NODE_WARP_LEAD before its burn start), or null. */
+  private nodeWarpStop(): number | null {
+    const v = this.active();
+    const node = v?.nodes?.[0];
+    if (!v || !node) return null;
+    return nodeTiming(node, vesselPropulsion(v, this.catalogue)).burnStartUt - NODE_WARP_LEAD;
+  }
+
+  /** SAS 'node': aim every such vessel at its first node (kept as `sasTarget`, see control.ts). */
+  private updateNodeAttitudes(): void {
+    for (const v of this.state.vessels) {
+      if (v.sasMode !== 'node' || !v.nodes || v.nodes.length === 0) continue;
+      const a = nodeAttitude(v, this.body(v), this.state.ut);
+      if (a !== null) v.sasTarget = a;
+    }
+  }
+
+  /** Is this vessel's thrust (now) a burn for its first node? */
+  private burningForNode(v: VesselState, body: BodyDef): boolean {
+    const node = v.nodes?.[0];
+    if (!node || v.situation !== 'flight') return false;
+    if (!isThrusting(v, body, this.catalogue)) return false;
+    const start = nodeTiming(node, vesselPropulsion(v, this.catalogue)).burnStartUt;
+    return this.state.ut >= start - NODE_EXEC_EARLY;
+  }
+
+  /**
+   * Take the delta-v a vessel just got from its engines (state `before` at `t0`, now at `t1`) off
+   * its first node: see the header.
+   */
+  private executeNode(v: VesselState, before: StateVector, t0: number, t1: number): void {
+    const node = v.nodes?.[0];
+    if (!node) return;
+    const mu = this.body(v).mu;
+    // What coasting would have done over the segment; the rest is the engines (and any drag).
+    const coast = elementsToState(stateToElements(before, mu, t0), mu, t1);
+    const applied = { x: v.vel.x - coast.vel.x, y: v.vel.y - coast.vel.y };
+    const burn = nodeBurnVector(before, mu, t0, node);
+    const left = Math.hypot(burn.x, burn.y);
+    if (!(left > 0)) return;
+    const remaining = left - (applied.x * burn.x + applied.y * burn.y) / left;
+    if (remaining < NODE_DONE_DV) {
+      v.nodes = v.nodes!.slice(1);
+      if (v.sasMode === 'node') {
+        v.sasMode = 'hold';
+        v.sasTarget = v.angle;
+      }
+      return;
+    }
+    // Same direction in space, shorter; expressed in the node frame of the orbit as it is now.
+    const k = remaining / left;
+    const frame = nodeFrameOn(stateToElements({ pos: v.pos, vel: v.vel }, mu, t1), mu, node.ut);
+    const c = componentsIn(frame, { x: burn.x * k, y: burn.y * k });
+    v.nodes = [{ ...node, prograde: c.prograde, radial: c.radial }, ...v.nodes!.slice(1)];
+  }
+
+  /** Drop first nodes whose burn ended NODE_MISSED_AFTER ago while the engines are quiet. */
+  private dropMissedNodes(): void {
+    const s = this.state;
+    for (const v of s.vessels) {
+      while (v.nodes && v.nodes.length > 0) {
+        const node = v.nodes[0];
+        if (s.ut <= node.ut + NODE_MISSED_AFTER) break; // cheap test first
+        const t = nodeTiming(node, vesselPropulsion(v, this.catalogue));
+        if (s.ut <= node.ut + (t.burnTime ?? 0) / 2 + NODE_MISSED_AFTER) break;
+        if (v.situation !== 'rails' && isThrusting(v, this.body(v), this.catalogue)) break;
+        v.nodes = v.nodes.slice(1);
+      }
+    }
   }
 
   // --- Advancing time -----------------------------------------------------------------------------
@@ -313,8 +446,12 @@ class FlightWorld implements World {
         propagateRails(v, this.body(v), t1, h);
         continue;
       }
+      const body = this.body(v);
+      const forNode = v.situation === 'flight' && this.burningForNode(v, body);
+      const before = forNode ? { pos: { ...v.pos }, vel: { ...v.vel } } : null;
       const outcome = v.situation === 'landed' ? stepLanded(v, h, r, ctx, s.ut) : stepFlight(v, h, r, ctx, s.ut);
       if (outcome === 'removed') removed.add(v.id);
+      else if (before && v.parentBodyId === body.id && v.situation === 'flight') this.executeNode(v, before, s.ut, t1);
     }
     this.removeVessels(removed);
   }
