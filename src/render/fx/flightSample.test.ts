@@ -4,7 +4,7 @@ import { vesselFromBlueprint } from '../../core/vessel/fromBlueprint';
 import { PART_CATALOGUE } from '../../data/parts';
 import { STARTER_ROCKET } from '../../data/starterRocket';
 import { HALDEN_SYSTEM } from '../../data/system';
-import { engineLevel, HEATING_FULL, plasmaLevel, PLASMA_SPEED_FULL, sampleFlight } from './flightSample';
+import { engineLevel, HEATING_FULL, HEATING_ONSET, plasmaLevel, PLASMA_SPEED_FULL, sampleFlight } from './flightSample';
 
 const brindle = HALDEN_SYSTEM.bodies.brindle;
 
@@ -93,5 +93,6 @@ describe('plasmaLevel', () => {
     expect(plasmaLevel(HEATING_FULL * 10, 800)).toBe(0);
     expect(plasmaLevel(0, 2500)).toBe(0);
     expect(plasmaLevel(HEATING_FULL, PLASMA_SPEED_FULL)).toBe(1);
+    expect(plasmaLevel(HEATING_ONSET, PLASMA_SPEED_FULL)).toBe(0);
   });
 });

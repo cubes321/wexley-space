@@ -62,6 +62,8 @@ export class AudioEngine {
   private lastMaster = -1;
   private lastGate = -1;
   private sources: AudioScheduledSourceNode[] = [];
+  /** Loop start (s) for buffers whose tail was cross-faded into their head. */
+  private loopStarts = new Map<AudioBuffer, number>();
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -121,12 +123,14 @@ export class AudioEngine {
       last = (last + 0.02 * (r() * 2 - 1)) / 1.02;
       d[i] = last * 3.5;
     }
-    // Fade the ends together so the loop does not click.
+    // Cross-fade the tail into the head: the last sample then matches d[fade - 1], so the loop
+    // must restart at d[fade] (see `loopStartFor`), not at d[0], or it steps every lap.
     const fade = Math.min(2000, n >> 4);
     for (let i = 0; i < fade; i++) {
       const t = i / fade;
       d[n - fade + i] = d[n - fade + i] * (1 - t) + d[i] * t;
     }
+    this.loopStarts.set(buf, fade / this.ctx.sampleRate);
     return buf;
   }
 
@@ -151,6 +155,11 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = true;
+    const loopStart = this.loopStarts.get(buffer);
+    if (loopStart !== undefined) {
+      src.loopStart = loopStart;
+      src.loopEnd = buffer.duration;
+    }
     src.playbackRate.value = rate;
     // Start each loop at a different point so voices sharing a buffer do not phase together.
     src.start(0, (this.sources.length * 0.37) % buffer.duration);

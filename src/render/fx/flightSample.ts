@@ -44,9 +44,12 @@ function hasPropellant(
 /**
  * Re-entry heating reference: density x speed^3 (W/m^2-ish) at which the glow is fully bright.
  * Measured with the reference rocket (autopilot): returning from an 80 km orbit peaks at ~1.2e8
- * around 21-24 km and 1.5-1.8 km/s; the ascent never passes ~2e7, and only below 1.25 km/s.
+ * around 21-24 km and 1.5-1.8 km/s, and passes 3e7 above 2 km/s near 33 km. The ascent peaks
+ * near 2e7 around 600 m/s and falls off as it climbs; the speed gate keeps it dark.
  */
 export const HEATING_FULL = 6e7;
+/** Heating below which nothing glows (keeps the fast, thin-air end of the ascent dark). */
+export const HEATING_ONSET = 1.2e7;
 /** Air-relative speed (m/s) below which there is no plasma at all, and above which the full heating applies. */
 export const PLASMA_SPEED_MIN = 1400;
 export const PLASMA_SPEED_FULL = 1850;
@@ -103,7 +106,7 @@ const smooth = (t: number): number => {
 /** Glow strength 0..1 from raw heating and air speed. */
 export function plasmaLevel(heating: number, airSpeed: number): number {
   const gate = smooth((airSpeed - PLASMA_SPEED_MIN) / (PLASMA_SPEED_FULL - PLASMA_SPEED_MIN));
-  return gate * smooth(heating / HEATING_FULL);
+  return gate * smooth((heating - HEATING_ONSET) / (HEATING_FULL - HEATING_ONSET));
 }
 
 /** Fill `out` for vessel `v` around `body` at time `ut`. Allocation-free apart from the fuel lookup. */

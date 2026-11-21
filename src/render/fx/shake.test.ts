@@ -18,6 +18,12 @@ describe('Shake', () => {
     expect(peak).toBe(0);
   });
 
+  it('a liftoff-sized rumble (0.4) is a visible couple of pixels', () => {
+    const { peak } = run(new Shake(), 0.4, 20);
+    expect(peak).toBeGreaterThan(1.5);
+    expect(peak).toBeLessThan(4);
+  });
+
   it('rumble shakes a little, bounded by SHAKE_RUMBLE_PX', () => {
     const { peak } = run(new Shake(), 1, 20);
     expect(peak).toBeGreaterThan(0.5);

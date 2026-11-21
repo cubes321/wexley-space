@@ -4,13 +4,16 @@
  * Two sources add up:
  * - a continuous rumble (0..1) from thrust and dynamic pressure, set every frame;
  * - "trauma" (0..1) from impulses (explosions, staging), which decays.
- * Amplitude grows with the square of each, so small inputs barely move the view. The offset is a
- * sum of incommensurate sines (smooth, deterministic), scaled down when zoomed out and forced to
- * exactly zero when paused or when the player asked for reduced motion.
+ * Amplitude grows faster than linearly with each (rumble^1.3, trauma^2), so small inputs barely
+ * move the view. The offset is a sum of incommensurate sines (smooth, deterministic), scaled down
+ * when zoomed out and forced to exactly zero when paused or when the player asked for reduced
+ * motion.
  */
 
 /** Pixels at full continuous rumble / at full trauma. */
-export const SHAKE_RUMBLE_PX = 3.5;
+export const SHAKE_RUMBLE_PX = 7;
+/** Rumble amplitude grows as rumble^this: the reference rocket's liftoff (~0.4) gives ~2 px. */
+export const RUMBLE_EXPONENT = 1.3;
 export const SHAKE_TRAUMA_PX = 18;
 /** Trauma lost per second. */
 export const TRAUMA_DECAY = 1.1;
@@ -50,7 +53,7 @@ export class Shake {
 
   /** Amplitude in pixels before the zoom and motion settings. */
   amplitude(): number {
-    return SHAKE_RUMBLE_PX * this.rumble * this.rumble + SHAKE_TRAUMA_PX * this.trauma * this.trauma;
+    return SHAKE_RUMBLE_PX * Math.pow(this.rumble, RUMBLE_EXPONENT) + SHAKE_TRAUMA_PX * this.trauma * this.trauma;
   }
 
   /**

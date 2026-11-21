@@ -81,10 +81,18 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
   const onGesture = () => {
     unlockAudio();
   };
+  // A background tab stops calling frame(), which would leave the last roar playing: close the
+  // gate when the page is hidden; the next frame opens it again.
+  const onVisibility = () => {
+    if (!document.hidden) return;
+    targets.gate = 0;
+    currentEngine()?.apply(targets);
+  };
   const hasWindow = typeof window !== 'undefined';
   if (hasWindow) {
     window.addEventListener('pointerdown', onGesture, true);
     window.addEventListener('keydown', onGesture, true);
+    document.addEventListener('visibilitychange', onVisibility);
     if (hasActivation()) unlockAudio();
   }
 
@@ -214,6 +222,7 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
       if (hasWindow) {
         window.removeEventListener('pointerdown', onGesture, true);
         window.removeEventListener('keydown', onGesture, true);
+        document.removeEventListener('visibilitychange', onVisibility);
         const w = window as unknown as { __wexAudio?: DebugHandle };
         if (w.__wexAudio === handle) delete w.__wexAudio;
       }
