@@ -140,10 +140,10 @@ deorbit and land under parachute; and the scripted-flight test does the same hea
 Design and session split: `docs/sessions/WAVE4.md`. Career is a second mode beside sandbox:
 funds and part prices, milestone then generated contracts, science and a tech tree, a crew
 roster, all in deadpan corporate voice; no bankruptcy game-over and no real-time timers.
-- Wave 4a: S12 career foundation (model, money, milestone contracts, Mission Control, builder
+- Wave 4a (done, merged): S12 career foundation (model, money, milestone contracts, Mission Control, builder
   prices, seams for 4b) and S13 backlog and polish, in parallel.
-- Wave 4b (briefs after 4a): tech tree and science; crew and guided first missions; generated
-  contracts and balance.
+- Wave 4b (`docs/sessions/WAVE4B.md`, `S14.md`-`S16.md`): tech tree and science; crew and
+  guided first missions; generated contracts. Then a balance pass and the Milestone 3 gate.
 
 ### Later, unscheduled
 Docking and stations, re-entry heating, rovers, communications range, data-driven mod parts,

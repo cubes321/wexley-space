@@ -23,46 +23,33 @@ Not yet verified by anyone: hand-flown keyboard play; a landing on Pip flown in 
 - **Decided: re-entry heat damage is wanted eventually, not now.** When scheduled it needs a
   per-part temperature limit, a heat-shield part, and a warning on the HUD before parts fail.
 
-## Open items raised by the Wave 3 sessions and not yet done
+## Open items (after Wave 4a)
 
-Core / physics
-- Parachute and leg deployment does not advance while a vessel is on rails (`advanceDeployment`
-  is only called from flight steps).
-- A normal parachute landing of the reference rocket still breaks the engine (and shows a small
-  explosion). Legs or a lighter upper stage avoid it.
-- Blueprints launched straight from old saves keep legs at stage -1, so those legs never deploy.
-- Switching to a dropped stage and letting the main vessel drift past 2 km makes the world
-  delete it (debris rule) and ends the flight. Needs a rule for "vessel with a command part".
-- World methods to release, rename and remove a vessel live in `src/app/programmeOps.ts`; they
-  belong on `World`.
-- `craters` / `terraces` live in `TerrainDetail` (`src/core/bodies/surface.ts`); fold into
-  `TerrainDef` in `types.ts`.
+Done in Wave 4a (S13): deployment on rails; command-part vessels never deleted as debris; legs
+from old blueprints get a stage; crater/terrace fields in `TerrainDef`; World rename / remove /
+release; planet and shake kept after a crash; liftoff message only with an engine burning;
+touchdown speed at first contact; star placement in Halden's own SOI; sky renderer takes the
+body; one warp message helper; HUD layout down to 800 x 450; warp buttons on the map; Bombast's
+rings on the map; nodes draggable beyond one orbit; SAS node direction across an SOI change;
+audio stays silent until a gesture and when hidden. The builder has a proper hub button (S12).
+The reference rocket now lands intact under a larger starter parachute (planner, at the merge).
 
-Flight view / HUD
-- With no vessel (after a crash) the scene hides the planet and resets shake, so the crash
-  explosion plays against a black void.
-- "Liftoff. Synergy achieved." also fires when legs are staged on the ground; show it only when
-  an engine is burning (`src/ui/hud/events.ts` has no access to state yet).
-- The HUD's "Touchdown at X m/s" can read low when a vessel rocks or slides before settling.
-- In Halden's own sphere of influence the star sits directly below the vessel, behind the dial.
-- The sky recognises a world by its atmosphere colour; pass the body to `sky.draw` instead.
-- The flight scene writes its own warp message; use the shared `warpMessage` from the HUD.
-- HUD panels are crowded at small window sizes.
+Still open
+- `src/app/programmeOps.ts` still has its own rename / remove / release; switch it to the
+  `World` methods (`removeVessel` returns the event; the app must pass it on).
+- A crash seen from the map still opens the flight scene to a black sky (the planet is kept
+  only once the flight scene has drawn the vessel's body).
+- The flight HUD shows no funds in career mode (S15 adds a funds chip through the app overlay).
+- Accepting a contract whose conditions are already met completes it at once (deliberate for
+  milestones; generated contracts should count only what happens after acceptance: S16).
+- Career scenes (Mission Control, Research, Staff) do not step the world; time stands still.
+- A flight resumed from the tracking station has no launch record for its memo.
+- Balance: the economy is generous until the Pip contracts. A balance pass follows Wave 4b.
+- Audio has still not been reviewed for how it sounds.
+- Re-entry heat damage: wanted eventually (per-part limit, heat shield part, HUD warning).
+- The player has hand-played only briefly; controls feel is lightly tested.
 
-Map
-- Bombast's rings are not drawn on the map.
-- A node can only be dragged within one orbit of now (use the time buttons beyond that).
-- SAS node direction is approximate for a node beyond a sphere-of-influence change until close
-  to the burn.
+## After Wave 4b
 
-Builder / hub
-- The builder has only a temporary app-level "back to hub" button.
-- Revert to launch is unavailable once a flight has been left for the hub.
-
-Audio
-- Never heard by a person. Unlock-on-first-gesture and hidden-tab muting could not be proven in
-  the embedded browser.
-
-## Next: Wave 4 — Milestone 3 "The Corporation" (career)
-
-Outline in `docs/DESIGN.md`. Briefs not written yet.
+Balance pass, then the Milestone 3 gate: a new career played from first launch to a Pip landing
+and return on contract money, with tech unlocked by science and a named crew.

@@ -125,3 +125,12 @@ reason. (Changes are applied between waves, at the merge.)
   stack node has a `size`. `TerrainDetail` (in `src/core/bodies/surface.ts`) extends
   `TerrainDef` with craters and terraces. Bodies with no terrain destroy a vessel that reaches
   their datum radius. Open items: `docs/BACKLOG.md`.
+- Wave 4a merge: career mode. New `src/career/**` (headless, lint-enforced except its scenes);
+  `GameContext.career: CareerPort | null`; scene names gained `'missions' | 'research' |
+  'staff'`; `ProgrammeMeta.mode` and `ProgrammeSave.career` added with no version bump (a save
+  without them is sandbox); `GameSession.launchRocket` returns a `Result`. Core (additive):
+  `TerrainDef.craters?` / `terraces?`; `VesselState.leftInFlight?` and `touchdownSpeed?`;
+  `World.renameVessel`, `removeVessel` (returns the `vesselRemoved` event; the caller passes it
+  on) and `releaseActiveVessel`. `chute-s` drag area raised from 420 to 1,500 m^2 so the
+  reference rocket lands with every part intact. Ownership for Wave 4b:
+  `docs/sessions/WAVE4B.md`.

@@ -24,8 +24,9 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/core/**/*.ts'],
-    ignores: ['src/core/**/*.test.ts'],
+    // The simulation core and the career model are both headless and deterministic.
+    files: ['src/core/**/*.ts', 'src/career/**/*.ts'],
+    ignores: ['src/core/**/*.test.ts', 'src/career/**/*.test.ts', 'src/career/scenes/**'],
     rules: {
       'no-restricted-imports': ['error', CORE_BANNED_IMPORTS],
       'no-restricted-globals': [
