@@ -4,7 +4,7 @@ import { apoapsisRadius, periapsisRadius, stateToElements } from '../core/orbit'
 import { railsFloorRadius } from '../core/flight/rails';
 import { isCrewed } from '../core/save/programme';
 import { vesselMassProps } from '../core/vessel/massProps';
-import { GEN_PER_TICK, GEN_REFRESH_INTERVAL, pruneGenerated, topUpGenerated, type GenMeta } from './data/generatedContracts';
+import { GEN_OFFER_CAP, GEN_PER_TICK, GEN_REFRESH_INTERVAL, pruneGenerated, topUpGenerated, type GenMeta } from './data/generatedContracts';
 import { formatDays, formatKm, formatKmRange, formatTonnes } from './data/generatedText';
 import { MILESTONES } from './data/milestones';
 import { distanceFromLaunchSite, transact } from './economy';
@@ -231,7 +231,9 @@ export function generatorDue(career: CareerState, ut: number): boolean {
 export function refreshGenerated(career: CareerState, ut: number): boolean {
   const ids = career.contracts.list.map((c) => c.id).join();
   pruneGenerated(career, ut);
-  topUpGenerated(career, ut, GEN_PER_TICK);
+  // An empty board (an older save, or everything declined) is filled at once; otherwise a few a day.
+  const empty = !career.contracts.list.some((c) => c.def.kind === 'generated' && c.status === 'offered');
+  topUpGenerated(career, ut, empty ? GEN_OFFER_CAP : GEN_PER_TICK);
   career.contracts.nextGenUt = ut + GEN_REFRESH_INTERVAL;
   return career.contracts.list.map((c) => c.id).join() !== ids;
 }

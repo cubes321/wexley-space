@@ -78,10 +78,15 @@ describe('generation is deterministic', () => {
     expect(generated(a).map((e) => e.def.title)).not.toEqual(generated(b).map((e) => e.def.title));
     const c = careerWith(EARLY, 3);
     const before = { ...c.counters };
-    for (const e of generated(c)) declineContract(c, e.id, 1);
+    declineContract(c, generated(c)[0].id, 1);
+    declineContract(c, generated(c)[1].id, 1);
     refreshGenerated(c, DAY);
     expect(c.counters.seed).not.toBe(before.seed);
-    expect(c.counters.contractSeq).toBe(before.contractSeq + 2); // two per timed refresh
+    expect(c.counters.contractSeq).toBe(before.contractSeq + 2); // at most two per timed refresh
+    // An emptied board is filled at once.
+    for (const e of generated(c, 'offered')) declineContract(c, e.id, 2);
+    refreshGenerated(c, 2 * DAY);
+    expect(generated(c, 'offered').length).toBe(GEN_OFFER_CAP);
   });
 
   it('nothing is drawn when nothing is offered', () => {
