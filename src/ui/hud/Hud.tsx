@@ -175,6 +175,7 @@ const SAS_LABEL: Record<HudData['sasMode'], string> = {
   hold: 'Hold',
   prograde: 'Prograde',
   retrograde: 'Retrograde',
+  node: 'Node',
 };
 
 function Instruments({ model }: { model: HudModel }) {

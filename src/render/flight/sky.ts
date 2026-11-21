@@ -1,6 +1,6 @@
 import { Container, Graphics } from 'pixi.js';
 import { airDensity } from '../../core/bodies/atmosphere';
-import type { BodyDef } from '../../core/types';
+import type { BodyDef, StarSystem } from '../../core/types';
 
 /**
  * Sky background and stars.
@@ -68,7 +68,8 @@ export class SkyRenderer {
   private stars = new Graphics();
   private starsFor = '';
 
-  constructor() {
+  /** `_system` is for body-specific skies (Wave 3, S8); unused so far. */
+  constructor(_system?: StarSystem) {
     this.container.addChild(this.bg, this.stars, this.haze);
   }
 

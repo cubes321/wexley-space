@@ -69,6 +69,8 @@ export interface TerrainDef {
   flatSites: { surfaceAngle: number; halfWidth: number }[];
   /** Ground colour, 0xRRGGBB. */
   colour: number;
+  /** How fast terrain amplitude falls with frequency; lower = rougher. Absent = 0.85. (Wave 3, S8) */
+  roughness?: number;
 }
 
 export interface BodyDef {
@@ -93,6 +95,10 @@ export interface BodyDef {
   terrain: TerrainDef | null;
   /** Map/limb colour, 0xRRGGBB. */
   colour: number;
+  /** Absent = 'rocky' (or 'star' for the root). Gas giants have no surface. (Wave 3, S8) */
+  kind?: 'star' | 'rocky' | 'gas';
+  /** Ring system radii from the body centre (m). (Wave 3, S8) */
+  rings?: { inner: number; outer: number; colour: number };
 }
 
 export interface LaunchSite {
@@ -134,6 +140,8 @@ export type Resources = Partial<Record<Propellant, number>>;
 export interface AttachNode {
   id: string;
   pos: Vec2;
+  /** Stack diameter class. Nodes only join when sizes match; absent = 'S'. (Wave 3, S9) */
+  size?: 'S' | 'M';
 }
 
 /** One filled polygon of a part's picture, in part-local metres (+y towards the nose). */
@@ -206,7 +214,16 @@ export interface PartDef {
   decoupler?: DecouplerSpec;
   parachute?: ParachuteSpec;
   reactionWheel?: ReactionWheelSpec;
+  /** Present on landing legs. (Wave 3, S9 fleshes out LandingLegSpec.) */
+  landingLeg?: LandingLegSpec;
 }
+
+// --- Wave 3 / S9 region: S9 may add fields to LandingLegSpec. ---------------------------------
+export interface LandingLegSpec {
+  /** Touchdown speed (m/s) this leg absorbs without damage to itself or the vessel. */
+  maxTouchdownSpeed: number;
+}
+// --- end S9 region ---------------------------------------------------------------------------
 
 export type PartCatalogue = Record<string, PartDef>;
 
@@ -260,7 +277,19 @@ export type VesselId = string;
  */
 export type Situation = 'landed' | 'flight' | 'rails';
 
-export type SasMode = 'off' | 'hold' | 'prograde' | 'retrograde';
+/** 'node' points along the next manoeuvre node's burn direction (Wave 3, S7). */
+export type SasMode = 'off' | 'hold' | 'prograde' | 'retrograde' | 'node';
+
+/**
+ * A planned burn (Wave 3, S7). Delta-v is given in the orbit frame at time `ut`:
+ * `prograde` along the velocity, `radial` along the outward radial direction (m/s).
+ */
+export interface ManeuverNode {
+  id: string;
+  ut: number;
+  prograde: number;
+  radial: number;
+}
 
 export interface PartState {
   /** Unique within the vessel (carried over from the blueprint). */
@@ -276,6 +305,10 @@ export interface PartState {
   resources: Resources;
   /** Engine ignited / parachute deployed. */
   active: boolean;
+  /** Deployment fraction 0..1 for parachutes and legs; absent = fully deployed when active. (S9) */
+  deploy?: number;
+  /** Set by the sim each step: this engine produced thrust. Absent = unknown. (S9 sets, S10 reads) */
+  burning?: boolean;
 }
 
 export interface VesselState {
@@ -311,6 +344,8 @@ export interface VesselState {
   landedSurfaceAngle: number | null;
   /** Mission elapsed time start (ut at launch). */
   launchUt: number;
+  /** Planned burns, earliest first. Absent = none. (Wave 3, S7) */
+  nodes?: ManeuverNode[];
 }
 
 export interface WorldState {
@@ -399,6 +434,16 @@ export interface World {
   step(dt: number, input: ControlInput): SimEvent[];
   /** Put a new vessel on the launch pad, make it the active vessel, and return its id. */
   spawnOnPad(blueprint: Blueprint): VesselId;
+  /**
+   * Replace a vessel's planned manoeuvre nodes (the map UI's only way to change the world).
+   * Nodes are stored sorted by `ut`. (Wave 3, S7)
+   */
+  setManeuverNodes(vesselId: VesselId, nodes: ManeuverNode[]): void;
+  /**
+   * Make another vessel the active one. Refused (returns false) unless the target exists and
+   * the current active vessel, if any, is landed or on rails. Resets warp to 1x. (Wave 3, S11)
+   */
+  switchVessel(vesselId: VesselId): boolean;
 }
 
 // ---------------------------------------------------------------------------------------------

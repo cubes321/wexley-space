@@ -85,5 +85,4 @@ Two traps when checking in the built-in browser:
   just added), the dev server is serving a stale module: stop and restart it, then reload.
 
 Dev-server launch configs are in `.claude/launch.json`. Parallel sessions must use their own so
-they do not view each other's code: `wexley-s3` (port 5183), `wexley-s4` (5184), `wexley-s5`
-(5185), `wexley-s6` (5186). The default `wexley-dev` is port 5173.
+they do not view each other's code: `wexley-s<n>` on port 5180 + n (for example `wexley-s7` on 5187, `wexley-s11` on 5191). The default `wexley-dev` is port 5173.

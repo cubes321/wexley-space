@@ -1,6 +1,6 @@
 import { Container, Graphics } from 'pixi.js';
 import { bodyRotationAngle, terrainHeight } from '../../core/bodies/surface';
-import type { BodyDef, LaunchSite } from '../../core/types';
+import type { BodyDef, LaunchSite, StarSystem } from '../../core/types';
 import { offsetToScreen, pixiRotationFor, type View, viewRadius } from '../camera';
 import { bandHalfAngle, gridRange, lodLevel, lodStep } from './arc';
 import { gradientTexture, StripMesh } from './strip';
@@ -51,7 +51,8 @@ export class PlanetRenderer {
   /** Last terrain sample count (debug / performance notes). */
   samples = 0;
 
-  constructor() {
+  /** `_system` is for drawing other bodies (Wave 3, S8); unused so far. */
+  constructor(_system?: StarSystem) {
     rimTexture ??= gradientTexture(rimProfile);
     this.rim = new StripMesh(rimTexture);
     this.pad = buildPad();

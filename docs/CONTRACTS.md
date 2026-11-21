@@ -89,6 +89,11 @@ file is silent, ask in your final report rather than guessing silently.
 | S5 World integration | `src/core/world.ts`, `src/core/save/**`, `src/core/flight/**`, `src/scenes/flight/**`, `src/app/**`, `tests/**`; may retune numbers in `src/data/parts/**` |
 | S6 Map view | `src/scenes/map/**`, `src/render/map/**`, `src/ui/map/**` |
 
+**Wave 3**
+
+Ownership for S7-S11 is the table in `docs/sessions/WAVE3.md` (it supersedes the Wave 1 and 2
+tables above, which are history). `src/core/types.ts` stays frozen except the marked S9 region.
+
 ## Contract change log
 
 Record every change to `src/core/types.ts` or to a fixed function signature here, with the
@@ -99,3 +104,11 @@ reason. (Changes are applied between waves, at the merge.)
   `e === 1` exactly with a finite `a` of either sign; distinguish elliptic from hyperbolic by
   the sign of `a`. `placeOnSurface` moved to `src/core/vessel/surfacePlacement.ts` (still
   re-exported from `world.ts`).
+- Wave 2 merge: scene list gained `'start'`; `GameContext.session` added; launching resets warp
+  to 1x; a refused warp request emits `warpChanged` with the index unchanged and a reason
+  starting `refused: `. `chute-s` `maxSafeSpeed` raised to 400 m/s.
+- Before Wave 3 (additive): `SasMode 'node'`, `ManeuverNode`, `VesselState.nodes?`,
+  `World.setManeuverNodes`, `World.switchVessel`, `PartState.deploy?`, `PartState.burning?`,
+  `AttachNode.size?`, `PartDef.landingLeg?` / `LandingLegSpec`, `TerrainDef.roughness?`,
+  `BodyDef.kind?`, `BodyDef.rings?`; `PlanetRenderer` / `SkyRenderer` constructors take the
+  `StarSystem`.

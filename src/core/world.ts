@@ -10,6 +10,7 @@ import type {
   VesselState,
   World,
   WorldState,
+  ManeuverNode,
 } from './types';
 import { MAX_PHYSICS_WARP_INDEX, PHYSICS_DT, THROTTLE_RATE, WARP_RATES } from './types';
 import { inAtmosphere } from './bodies/atmosphere';
@@ -377,6 +378,23 @@ class FlightWorld implements World {
         this.removeDebris(v, 'debris out of range', events);
       }
     }
+  }
+
+  setManeuverNodes(vesselId: VesselId, nodes: ManeuverNode[]): void {
+    const v = this.state.vessels.find((x) => x.id === vesselId);
+    if (!v) return;
+    v.nodes = nodes.map((n) => ({ ...n })).sort((a, b) => a.ut - b.ut);
+  }
+
+  switchVessel(vesselId: VesselId): boolean {
+    const s = this.state;
+    if (vesselId === s.activeVesselId) return true;
+    if (!s.vessels.some((v) => v.id === vesselId)) return false;
+    const current = this.active();
+    if (current && current.situation === 'flight') return false;
+    s.activeVesselId = vesselId;
+    s.warpIndex = 0;
+    return true;
   }
 
   spawnOnPad(blueprint: Blueprint): VesselId {

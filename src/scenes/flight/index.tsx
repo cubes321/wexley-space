@@ -149,8 +149,8 @@ export function createScene(): Scene {
     enter(c: GameContext, m: SceneMount, params: Record<string, unknown>) {
       ctx = c;
       mount = m;
-      sky = new SkyRenderer();
-      planet = new PlanetRenderer();
+      sky = new SkyRenderer(ctx.system);
+      planet = new PlanetRenderer(ctx.system);
       vessels = new VesselRenderer(ctx.catalogue);
       mount.layer.addChild(sky.container, planet.container, vessels.container);
       render(

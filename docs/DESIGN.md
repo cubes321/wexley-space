@@ -126,7 +126,7 @@ S5 world integration (rails, warp, SOI, saves, scene flow), S6 map view.
 Gate: in the browser, build a two-stage rocket, launch, reach orbit, check the map, warp,
 deorbit and land under parachute; and the scripted-flight test does the same headlessly.
 
-### Wave 3 — Milestone 2 "To the moons and beyond" (briefs to be written after Milestone 1)
+### Wave 3 — Milestone 2 "To the moons and beyond" (briefs: `docs/sessions/WAVE3.md`, `S7.md` ... `S11.md`)
 - S7 Manoeuvre nodes: place and drag nodes on the map, predicted post-burn patches, burn timer,
   hold-node SAS.
 - S8 Full star system: every body in the table, tuned; per-body terrain and atmosphere looks.
