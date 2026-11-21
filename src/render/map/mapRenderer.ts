@@ -1,9 +1,18 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { BodyDef, BodyId, StarSystem, Vec2 } from '../../core/types';
+import { apoapsisRadius, isHyperbolic } from '../../core/orbit';
 import { formatDistance } from '../../ui/hud/format';
+import { formatDuration } from '../../ui/map/format';
 import { circlePolygon, circleRuns, type Rect, viewRect } from './geometry';
 import { type MapCamera, toScreen } from './mapCamera';
-import { bodyOrbitPolyline, type MapMarker, type MarkerKind, patchPolyline, type TrajectoryLayout } from './trajectory';
+import {
+  bodyOrbitPolyline,
+  type MapMarker,
+  type MarkerKind,
+  type PatchLayout,
+  patchPolyline,
+  type TrajectoryLayout,
+} from './trajectory';
 
 /**
  * Draws the map with Pixi. It is handed screen-ready data each frame (a camera and a laid-out
@@ -28,7 +37,7 @@ const MIN_STAR_PX = 6;
 const COLLAPSE_PX = 14;
 /** Discs bigger than this are drawn as clipped polygons rather than Pixi circles. */
 const BIG_DISC_PX = 4000;
-/** Markers and vessel labels this close (px) to their body's centre are left out. */
+/** Markers of a patch this small on screen (px), and vessel labels this close to their body, are left out. */
 const HUDDLE_PX = 12;
 /** Lines are refined/clipped to the screen plus this margin. */
 const MARGIN = 64;
@@ -78,11 +87,12 @@ const LABEL_STYLE = new TextStyle({
 const SMALL_STYLE = new TextStyle({
   fontFamily: "ui-monospace, 'Cascadia Mono', Consolas, monospace",
   fontSize: 11,
+  align: 'center',
   fill: 0xffffff,
   dropShadow: { color: 0x000000, alpha: 0.8, blur: 2, distance: 0 },
 });
 
-type Side = 'below' | 'above' | 'right' | 'left';
+type Side = 'below' | 'above' | 'right' | 'left' | 'aboveRight' | 'belowRight' | 'aboveLeft' | 'belowLeft';
 
 interface LabelRequest {
   key: string;
@@ -92,7 +102,7 @@ interface LabelRequest {
   y: number;
   /** Distance from the point to the label (px). */
   gap: number;
-  prefer: Side;
+  prefer: MainSide;
   /** Higher is placed first and wins collisions. */
   priority: number;
   style: TextStyle;
@@ -107,11 +117,13 @@ interface Box {
   y1: number;
 }
 
-const SIDE_ORDER: Record<Side, Side[]> = {
-  below: ['below', 'right', 'above', 'left'],
-  above: ['above', 'right', 'below', 'left'],
-  right: ['right', 'below', 'above', 'left'],
-  left: ['left', 'below', 'above', 'right'],
+const DIAGONALS: Side[] = ['aboveRight', 'belowRight', 'aboveLeft', 'belowLeft'];
+type MainSide = 'below' | 'above' | 'right' | 'left';
+const SIDE_ORDER: Record<MainSide, Side[]> = {
+  below: ['below', 'right', 'above', 'left', ...DIAGONALS],
+  above: ['above', 'right', 'below', 'left', ...DIAGONALS],
+  right: ['right', 'below', 'above', 'left', ...DIAGONALS],
+  left: ['left', 'below', 'above', 'right', ...DIAGONALS],
 };
 
 /**
@@ -140,7 +152,7 @@ class LabelPool {
     text: string,
     x: number,
     y: number,
-    opts: { style?: TextStyle; colour?: number; alpha?: number; prefer?: Side; gap?: number; priority?: number } = {},
+    opts: { style?: TextStyle; colour?: number; alpha?: number; prefer?: MainSide; gap?: number; priority?: number } = {},
   ): void {
     this.requests.push({
       key,
@@ -205,6 +217,14 @@ function sideBox(side: Side, x: number, y: number, gap: number, w: number, h: nu
       return { x0: x + gap, y0: y - h / 2, x1: x + gap + w, y1: y + h / 2 };
     case 'left':
       return { x0: x - gap - w, y0: y - h / 2, x1: x - gap, y1: y + h / 2 };
+    case 'aboveRight':
+      return { x0: x + gap * 0.7, y0: y - gap * 0.7 - h, x1: x + gap * 0.7 + w, y1: y - gap * 0.7 };
+    case 'belowRight':
+      return { x0: x + gap * 0.7, y0: y + gap * 0.7, x1: x + gap * 0.7 + w, y1: y + gap * 0.7 + h };
+    case 'aboveLeft':
+      return { x0: x - gap * 0.7 - w, y0: y - gap * 0.7 - h, x1: x - gap * 0.7, y1: y - gap * 0.7 };
+    case 'belowLeft':
+      return { x0: x - gap * 0.7 - w, y0: y + gap * 0.7, x1: x - gap * 0.7, y1: y + gap * 0.7 + h };
   }
 }
 
@@ -255,7 +275,7 @@ export class MapRenderer {
       points += this.drawDisc(body, c, camera.ppm, rect, 1);
       const rPx = Math.max(body.radius * camera.ppm, body.parent ? MIN_BODY_PX : MIN_STAR_PX);
       if (onScreen(c, rect)) {
-        if (rPx < 80) this.labels.obstacle(c.x, c.y, rPx);
+        if (rPx < 80) this.labels.obstacle(c.x, c.y, rPx * 0.72); // the disc's inscribed square
         this.labels.put(`body:${body.id}`, body.name, c.x, c.y, {
           gap: Math.min(rPx, 4000) + 4,
           priority: input.focusId === body.id ? 3 : 2,
@@ -302,14 +322,15 @@ export class MapRenderer {
       trajectory.markers.forEach((m, i) => {
         const s = toScreen(camera, m.pos.x - centre.x, m.pos.y - centre.y);
         if (!onScreen(s, rect)) return;
-        // Zoomed far out, markers pile up on their body: leave the body readable instead.
+        // Zoomed far out, a whole patch shrinks onto its body and its markers pile up there:
+        // leave the body readable instead.
         const lay = trajectory.patches.find((pp) => pp.index === m.patchIndex);
-        if (lay && Math.hypot(m.pos.x - lay.centre.x, m.pos.y - lay.centre.y) * camera.ppm < HUDDLE_PX) return;
+        if (lay && patchExtent(system, lay) * camera.ppm < HUDDLE_PX) return;
         const colour = markerColour(m, trajectory);
         this.drawMarker(m.kind, s, colour, input.hoverMarker === i);
-        const label = markerLabel(m, system);
-        this.labels.obstacle(s.x, s.y - 3, 7);
-        if (label) this.labels.put(`marker:${i}`, label, s.x, s.y - 4, { style: SMALL_STYLE, colour, prefer: 'above', gap: 9, priority: 4 });
+        const label = markerLabel(m, system, now);
+        this.labels.obstacle(s.x, s.y - 3, 6);
+        if (label) this.labels.put(`marker:${i}`, label, s.x, s.y - 3, { style: SMALL_STYLE, colour, prefer: 'above', gap: 10, priority: 5 });
         picks.push({ kind: 'marker', id: `${m.kind}:${m.patchIndex}`, x: s.x, y: s.y, r: 10, marker: i });
       });
     }
@@ -322,10 +343,10 @@ export class MapRenderer {
       const s = screenOf(v.bodyId, v.pos);
       if (!onScreen(s, rect)) continue;
       this.drawVessel(s, v.angle, v.active);
-      this.labels.obstacle(s.x, s.y, v.active ? 7 : 5);
+      this.labels.obstacle(s.x, s.y, v.active ? 6 : 4.5);
       const huddled = system.bodies[v.bodyId] && Math.hypot(v.pos.x, v.pos.y) * camera.ppm < HUDDLE_PX;
       if ((v.active || input.focusId === v.id) && !huddled) {
-        this.labels.put(`vessel:${v.id}`, v.name, s.x, s.y, { colour: v.active ? ORANGE : INK, prefer: 'right', gap: 10, priority: 5 });
+        this.labels.put(`vessel:${v.id}`, v.name, s.x, s.y, { colour: v.active ? ORANGE : INK, prefer: 'right', gap: 10, priority: 4 });
       }
       picks.push({ kind: 'vessel', id: v.id, x: s.x, y: s.y, r: 10 });
     }
@@ -473,13 +494,24 @@ function markerColour(m: MapMarker, t: TrajectoryLayout): number {
   return PATCH_COLOURS[(p?.index ?? 0) % PATCH_COLOURS.length];
 }
 
+/** How far a patch reaches from its body's centre (m): apoapsis, or the SOI when open. */
+function patchExtent(system: StarSystem, p: PatchLayout): number {
+  const body = system.bodies[p.bodyId];
+  const el = p.patch.elements;
+  const soi = body && Number.isFinite(body.soiRadius) ? body.soiRadius : Infinity;
+  if (!isHyperbolic(el)) return Math.min(apoapsisRadius(el), soi);
+  return Number.isFinite(soi) ? soi : 4 * Math.abs(el.a);
+}
+
 /** Short on-map label; the tooltip has the rest. */
-export function markerLabel(m: MapMarker, system: StarSystem): string {
+export function markerLabel(m: MapMarker, system: StarSystem, now: number): string {
   switch (m.kind) {
     case 'ap':
-      return `Ap ${formatDistance(m.altitude)}`;
+      return `Ap ${formatDistance(m.altitude)}
+in ${formatDuration(m.ut - now)}`;
     case 'pe':
-      return `Pe ${formatDistance(m.altitude)}`;
+      return `Pe ${formatDistance(m.altitude)}
+in ${formatDuration(m.ut - now)}`;
     case 'soiEnter':
       return `${system.bodies[m.nextBodyId ?? '']?.name ?? '?'} encounter`;
     case 'soiExit':
