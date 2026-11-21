@@ -82,7 +82,8 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
     unlockAudio();
   };
   // A background tab stops calling frame(), which would leave the last roar playing: close the
-  // gate when the page is hidden; the next frame opens it again.
+  // gate when the page is hidden. Frames that still come while hidden (throttled embeddings) keep
+  // it closed (`inputs.hidden`); the first frame after the page is shown again opens it.
   const onVisibility = () => {
     if (!document.hidden) return;
     targets.gate = 0;
@@ -170,6 +171,7 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
       const v = f.vessel;
       const body = f.body;
       inputs.paused = f.paused;
+      inputs.hidden = hasWindow && document.hidden;
       inputs.warpRate = WARP_RATES[f.state.warpIndex] ?? 1;
       inputs.hasVessel = !!(v && body);
       if (v && body) {

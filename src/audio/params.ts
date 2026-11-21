@@ -13,6 +13,8 @@ export const REFERENCE_THRUST = 200_000;
 export interface SoundInputs {
   /** The world is not stepping (Esc menu, debug pause). */
   paused: boolean;
+  /** The page is hidden (background tab). Absent = visible. (Wave 4, S13) */
+  hidden?: boolean;
   /** Current time-warp multiplier. */
   warpRate: number;
   /** There is an active vessel to listen to. */
@@ -77,7 +79,7 @@ export function airCarry(pressureAtm: number): number {
 
 export function soundTargets(i: SoundInputs, s: AudioSettings, out: SoundTargets = emptyTargets()): SoundTargets {
   out.master = s.muted ? 0 : clamp01(s.volume);
-  const open = !i.paused && i.warpRate <= MAX_AUDIBLE_WARP;
+  const open = !i.paused && !i.hidden && i.warpRate <= MAX_AUDIBLE_WARP;
   out.gate = open ? 1 : 0;
   if (!i.hasVessel) {
     for (const v of [out.engineAir, out.engineHull, out.booster, out.wind, out.reentry, out.hum]) v.gain = 0;

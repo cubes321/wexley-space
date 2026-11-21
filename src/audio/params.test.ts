@@ -80,6 +80,11 @@ describe('soundTargets', () => {
     expect(soundTargets(base({ warpRate: 10 }), S).gate).toBe(0);
   });
 
+  it('gate stays closed while the page is hidden, even if frames still come (Wave 4, S13)', () => {
+    expect(soundTargets(base({ hidden: true }), S).gate).toBe(0);
+    expect(soundTargets(base({ hidden: false }), S).gate).toBe(1);
+  });
+
   it('with no vessel every voice is silent but the gate stays open (the final explosion is heard)', () => {
     const t = soundTargets(base({ hasVessel: false, liquidThrust: 200_000, dynPressure: 9_000, plasma: 1 }), S);
     expect(t.gate).toBe(1);
