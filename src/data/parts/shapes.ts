@@ -46,8 +46,11 @@ export const disc = (r: number, cx = 0, cy = 0, sides = 10): number[] => {
   return pts;
 };
 
-/** Standard top and bottom stack nodes for a part of height h. */
-export const stackNodes = (h: number): AttachNode[] => [
-  { id: 'top', pos: { x: 0, y: h / 2 } },
-  { id: 'bottom', pos: { x: 0, y: -h / 2 } },
+/**
+ * Standard top and bottom stack nodes for a part of height h. `size` is the stack diameter class
+ * ('S' = 1.2 m, 'M' = 2.0 m); `bottomSize` defaults to the same (adapters differ).
+ */
+export const stackNodes = (h: number, size: 'S' | 'M' = 'S', bottomSize: 'S' | 'M' = size): AttachNode[] => [
+  { id: 'top', pos: { x: 0, y: h / 2 }, size },
+  { id: 'bottom', pos: { x: 0, y: -h / 2 }, size: bottomSize },
 ];

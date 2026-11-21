@@ -15,7 +15,8 @@ import { aeroForces, overspeedParachutes } from './aero';
 import { resolveTerrainContact } from './contact';
 import { controlCommand, wheelTorque } from './control';
 import { burnEngines, peekThrust, type EngineBurn } from './propulsion';
-import { AERO_MAX_STIFFNESS_PER_SUBSTEP, MAX_SUBSTEPS } from './constants';
+import { advanceDeployment } from '../vessel/legs';
+import { AERO_MAX_STIFFNESS_PER_SUBSTEP, MAX_SUBSTEPS, PARACHUTE_DEPLOY_TIME } from './constants';
 
 /**
  * Integrating one vessel through one physics step (S2).
@@ -136,6 +137,7 @@ function integrate(v: VesselState, h: number, rotate: number, body: BodyDef, ctx
 export function stepFlight(v: VesselState, dt: number, rotate: number, ctx: StepContext, ut: number): FlightOutcome {
   const body = ctx.system.bodies[v.parentBodyId];
   if (!body) throw new Error(`Vessel ${v.id} orbits unknown body ${v.parentBodyId}`);
+  advanceDeployment(v.parts, ctx.catalogue, dt, PARACHUTE_DEPLOY_TIME);
   const n = substepCount(v, body, ctx, dt);
   const h = dt / n;
   for (let i = 0; i < n; i++) {
@@ -186,7 +188,8 @@ export function stepLanded(v: VesselState, dt: number, rotate: number, ctx: Step
     return stepFlight(v, dt, rotate, ctx, ut);
   }
 
-  // Engines too weak to lift off still burn.
+  // Engines too weak to lift off still burn; a parachute opened on the ground still unfurls.
+  advanceDeployment(v.parts, ctx.catalogue, dt, PARACHUTE_DEPLOY_TIME);
   burnEngines(v, ctx.catalogue, pressure, dt, ut, ctx.events);
   const mp1 = vesselMassProps(v.parts, ctx.catalogue);
   let surfaceAngle = v.landedSurfaceAngle;

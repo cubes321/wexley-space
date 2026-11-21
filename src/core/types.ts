@@ -222,6 +222,21 @@ export interface PartDef {
 export interface LandingLegSpec {
   /** Touchdown speed (m/s) this leg absorbs without damage to itself or the vessel. */
   maxTouchdownSpeed: number;
+  /** Seconds to swing from stowed to fully deployed. */
+  deployTime: number;
+  /**
+   * The strut's pivot in part-local metres, for the left-side picture (as `shape`). Deploying
+   * rotates the strut (and its foot) about this point by `deployAngle` times `PartState.deploy`.
+   */
+  hinge: Vec2;
+  /** Swing when fully deployed (rad, CCW positive, for the left-side picture). */
+  deployAngle: number;
+  /** Centre of the foot pad when stowed, part-local, left-side picture. */
+  foot: Vec2;
+  /** Half the width of the foot pad (m). The pad's two ends are the leg's ground contacts. */
+  footHalfWidth: number;
+  /** How many of the LAST polygons in `shape` form the strut and foot (they swing with it). */
+  strutPolys: number;
 }
 // --- end S9 region ---------------------------------------------------------------------------
 

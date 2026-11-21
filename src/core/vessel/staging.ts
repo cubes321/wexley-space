@@ -133,7 +133,9 @@ export function fireNextStage(
     splitAtDecoupler(state, v, d.id, catalogue, events);
   }
 
-  // 2. Engines ignite, parachutes deploy.
+  // 2. Engines ignite, parachutes and landing legs start to deploy (S9: `deploy` eases 0..1 in
+  // the flight step).
+  let legsMoved = false;
   for (const p of v.parts) {
     if (p.stage !== stage) continue;
     const def = getPartDef(catalogue, p.defId);
@@ -143,9 +145,17 @@ export function fireNextStage(
         (id) => (v.parts.find((q) => q.id === id)!.resources[def.engine!.propellant] ?? 0) > 0,
       );
       if (!fuelled) events.push({ type: 'engineFlameout', ut: state.ut, vesselId: v.id, partId: p.id });
-    } else if (def.parachute) {
+    } else if ((def.parachute || def.landingLeg) && !p.active) {
       p.active = true;
+      p.deploy = 0;
+      if (def.landingLeg) legsMoved = true;
     }
+  }
+  // Legs swinging out under a landed vessel must be able to push it up: let contact handle it.
+  if (legsMoved && v.situation === 'landed') {
+    v.situation = 'flight';
+    v.landedSurfaceAngle = null;
+    events.push({ type: 'situationChanged', ut: state.ut, vesselId: v.id, from: 'landed', to: 'flight' });
   }
   return true;
 }

@@ -213,15 +213,36 @@ export interface StageStatsOptions {
   pressureAtm?: number;
 }
 
+/** Below this many kg a part's propellant counts as gone in the estimate. */
+const EST_EMPTY = 1e-9;
+
+/** Parts that the decouplers of the first stage after `stage` that drops anything will drop. */
+function nextDropSet(alive: readonly BlueprintPart[], catalogue: PartCatalogue, stage: number, lastStage: number): Set<string> {
+  for (let s = stage + 1; s <= lastStage; s++) {
+    const dropped = new Set<string>();
+    for (const p of alive) {
+      if (p.stage !== s || p.parentId === null || !getPartDef(catalogue, p.defId).decoupler) continue;
+      for (const id of subtreeIds(alive, p.id)) dropped.add(id);
+    }
+    if (dropped.size > 0) return dropped;
+  }
+  return new Set();
+}
+
 /**
  * Walk a blueprint's stages in firing order (ascending) and estimate each stage's delta-v.
  *
  * Rules (identical to the flight sim's):
  *  - A decoupler firing drops the decoupler and everything below it in the part tree.
  *  - Engines ignite in their stage and keep burning in later stages while they have propellant.
- *  - Fuel sources follow fuelSourceIds().
- * Simplification: within a stage, all burning engines are assumed to exhaust their reachable
- * propellant together before the next stage fires.
+ *  - Fuel sources follow fuelSourceIds(); engines sharing tanks drain them together.
+ *
+ * Within a stage the burn is split into constant-thrust segments, each ending when one group of
+ * engines (those sharing one pool of propellant) runs dry. The stage ends when nothing the next
+ * decoupling stage will drop is still burning or being drained (the player stages then), or, if
+ * no later stage drops anything, when every engine is dry. So a core lit with solid boosters
+ * shows the boosters' burn in its own stage and the core's remaining propellant after they go.
+ * (S9; replaces the Wave 1 "everything burns out together" simplification.)
  */
 export function stageStats(
   bp: Blueprint,
@@ -244,6 +265,7 @@ export function stageStats(
       (m, p) => m + getPartDef(catalogue, p.defId).dryMass + resourceMass(fuel.get(p.id) ?? {}),
       0,
     );
+  const held = (id: string, kind: Propellant) => fuel.get(id)?.[kind] ?? 0;
 
   for (let stage = 0; stage <= lastStage; stage++) {
     // 1. Decouplers fire.
@@ -258,43 +280,79 @@ export function stageStats(
     for (const p of alive) {
       if (p.stage === stage && getPartDef(catalogue, p.defId).engine) burning.add(p.id);
     }
-    // 3. Burn everything the burning engines can reach.
+    // 3. Burn, segment by segment, until the next drop has nothing left to give.
+    const dropNext = nextDropSet(alive, catalogue, stage, lastStage);
     const startMass = massNow();
     let thrustVac = 0;
     let thrustAtPressure = 0;
-    let flow = 0;
-    const drained = new Map<string, Propellant>();
-    for (const id of burning) {
-      const part = alive.find((a) => a.id === id)!;
-      const spec = getPartDef(catalogue, part.defId).engine!;
-      const sources = fuelSourceIds(alive, catalogue, id).filter(
-        (sid) => (fuel.get(sid)?.[spec.propellant] ?? 0) > 0,
-      );
-      if (sources.length === 0) continue;
-      thrustVac += spec.thrustVac;
-      thrustAtPressure += engineThrust(spec, pressure);
-      flow += engineMassFlow(spec);
-      for (const sid of sources) drained.set(sid, spec.propellant);
-    }
     let propellant = 0;
-    for (const [sid, kind] of drained) {
-      const res = fuel.get(sid)!;
-      propellant += res[kind] ?? 0;
-      res[kind] = 0;
+    let burnTime = 0;
+    let deltaVVac = 0;
+    let deltaVAtPressure = 0;
+    for (let segment = 0; segment < 64; segment++) {
+      // Group burning engines by the pool of propellant they draw on.
+      const pools = new Map<string, { kind: Propellant; sources: string[]; flow: number; thrustVac: number; thrustP: number }>();
+      let relevant = dropNext.size === 0;
+      for (const id of burning) {
+        const part = alive.find((a) => a.id === id)!;
+        const spec = getPartDef(catalogue, part.defId).engine!;
+        const sources = fuelSourceIds(alive, catalogue, id)
+          .filter((sid) => held(sid, spec.propellant) > EST_EMPTY)
+          .sort();
+        if (sources.length === 0) continue;
+        if (dropNext.has(id) || sources.some((sid) => dropNext.has(sid))) relevant = true;
+        const key = `${spec.propellant}:${sources.join(',')}`;
+        const pool = pools.get(key) ?? { kind: spec.propellant, sources, flow: 0, thrustVac: 0, thrustP: 0 };
+        pool.flow += engineMassFlow(spec);
+        pool.thrustVac += spec.thrustVac;
+        pool.thrustP += engineThrust(spec, pressure);
+        pools.set(key, pool);
+      }
+      if (pools.size === 0 || !relevant) break;
+
+      let dt = Infinity;
+      let flow = 0;
+      let segThrustVac = 0;
+      let segThrustP = 0;
+      for (const pool of pools.values()) {
+        const amount = pool.sources.reduce((s, sid) => s + held(sid, pool.kind), 0);
+        dt = Math.min(dt, amount / pool.flow);
+        flow += pool.flow;
+        segThrustVac += pool.thrustVac;
+        segThrustP += pool.thrustP;
+      }
+      if (segment === 0) {
+        thrustVac = segThrustVac;
+        thrustAtPressure = segThrustP;
+      }
+      const m0 = massNow();
+      for (const pool of pools.values()) {
+        const amount = pool.sources.reduce((s, sid) => s + held(sid, pool.kind), 0);
+        const keep = Math.max(1 - (pool.flow * dt) / amount, 0);
+        for (const sid of pool.sources) {
+          const res = fuel.get(sid)!;
+          const left = (res[pool.kind] ?? 0) * keep;
+          res[pool.kind] = left > EST_EMPTY ? left : 0;
+        }
+      }
+      const m1 = massNow();
+      const ratio = m1 > 0 && m0 > m1 ? Math.log(m0 / m1) : 0;
+      deltaVVac += (segThrustVac / flow) * ratio;
+      deltaVAtPressure += (segThrustP / flow) * ratio;
+      propellant += m0 - m1;
+      burnTime += dt;
     }
-    const endMass = startMass - propellant;
-    const ratio = endMass > 0 && propellant > 0 ? Math.log(startMass / endMass) : 0;
     out.push({
       stage,
       startMass,
-      endMass,
+      endMass: startMass - propellant,
       propellant,
       thrustVac,
       thrustAtPressure,
-      deltaVVac: flow > 0 ? (thrustVac / flow) * ratio : 0,
-      deltaVAtPressure: flow > 0 ? (thrustAtPressure / flow) * ratio : 0,
+      deltaVVac,
+      deltaVAtPressure,
       twr: startMass > 0 ? thrustAtPressure / (startMass * gravity) : 0,
-      burnTime: flow > 0 ? propellant / flow : 0,
+      burnTime,
     });
   }
   return out;

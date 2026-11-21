@@ -34,6 +34,11 @@ export const FIN_LATERAL_FACTOR = 8;
 export const AERO_MAX_STIFFNESS_PER_SUBSTEP = 0.4;
 /** Upper bound on sub-steps per physics step. */
 export const MAX_SUBSTEPS = 64;
+/**
+ * Seconds a staged parachute takes to open fully (S9). Its drag area grows with the square of
+ * the deployment fraction, so most of the pull arrives in the second half.
+ */
+export const PARACHUTE_DEPLOY_TIME = 1.5;
 
 // --- Terrain contact ----------------------------------------------------------------------------------
 

@@ -1,6 +1,7 @@
-import type { BodyDef, PartCatalogue, Vec2, VesselState } from '../types';
+import type { BodyDef, PartCatalogue, PartState, Vec2, VesselState } from '../types';
 import { airDensity } from '../bodies/atmosphere';
 import { altitudeAt, surfaceVelocityAt } from '../bodies/surface';
+import { deployFraction } from '../vessel/legs';
 import { getPartDef, type MassProps } from '../vessel/massProps';
 import { pointVelocity, worldOffset } from '../vessel/frame';
 import { FIN_LATERAL_FACTOR } from './constants';
@@ -10,7 +11,8 @@ import { FIN_LATERAL_FACTOR } from './constants';
  * air-relative velocity, applied at the part's centre, so drag also produces torque: fins at the
  * back stabilise, a parachute at the top hangs the vessel beneath it, and a spinning vessel is
  * damped. The air co-rotates with the body (`surfaceVelocityAt`). A deployed parachute uses
- * `deployedCdA`. Simplification: cdA does not depend on the angle of attack, except that fins
+ * `deployedCdA`, reached gradually as it opens (S9, `partCdA`). Simplification: cdA does not
+ * depend on the angle of attack, except that fins
  * also resist flow across the vessel (FIN_LATERAL_FACTOR), which is what makes them stabilise.
  */
 
@@ -28,10 +30,15 @@ export interface AeroResult {
 
 const NO_AERO: AeroResult = { force: { x: 0, y: 0 }, torque: 0, stiffness: 0 };
 
-/** Drag area a part presents right now. */
-export function partCdA(catalogue: PartCatalogue, defId: string, active: boolean): number {
-  const def = getPartDef(catalogue, defId);
-  return def.parachute && active ? def.parachute.deployedCdA : def.cdA;
+/**
+ * Drag area a part presents right now. A parachute opening (S9) grows from its packed cdA to
+ * `deployedCdA` with the square of its deployment fraction (canopy area ~ radius^2).
+ */
+export function partCdA(catalogue: PartCatalogue, part: Pick<PartState, 'defId' | 'active' | 'deploy'>): number {
+  const def = getPartDef(catalogue, part.defId);
+  if (!def.parachute || !part.active) return def.cdA;
+  const d = deployFraction(part);
+  return def.cdA + (def.parachute.deployedCdA - def.cdA) * d * d;
 }
 
 /** True if the vessel's centre is low enough that any part could be in air. */
@@ -63,7 +70,7 @@ export function aeroForces(
     const ay = vp.y - air.y;
     const speed = Math.hypot(ax, ay);
     if (speed === 0) continue;
-    const c = 0.5 * rho * partCdA(catalogue, p.defId, p.active);
+    const c = 0.5 * rho * partCdA(catalogue, p);
     let px = -c * speed * ax;
     let py = -c * speed * ay;
     let k = c;
