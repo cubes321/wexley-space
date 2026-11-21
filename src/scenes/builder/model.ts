@@ -228,7 +228,7 @@ export function mirrorAssembly(asm: Assembly): Assembly {
 }
 
 /** Root of the assembly facing the right way for a radial side (radial parts are drawn for the left). */
-function orientFor(asm: Assembly, attach: Attachment): Assembly {
+export function orientFor(asm: Assembly, attach: Attachment): Assembly {
   if (attach.kind !== 'radial') return asm;
   const wantFlip = attach.side === 'right';
   return asm.parts[0].flip === wantFlip ? asm : mirrorAssembly(asm);
