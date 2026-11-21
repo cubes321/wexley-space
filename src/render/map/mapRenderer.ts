@@ -515,7 +515,7 @@ export class MapRenderer {
     }
   }
 
-  /** A body disc (with its atmosphere as a soft ring), small or huge. Returns points used. */
+  /** A body disc (with its atmosphere as a soft ring and any rings), small or huge. Returns points used. */
   private drawDisc(body: BodyDef, c: Vec2, ppm: number, rect: Rect, alpha: number): number {
     const g = this.bodies;
     const minPx = body.parent ? MIN_BODY_PX : MIN_STAR_PX;
@@ -525,6 +525,7 @@ export class MapRenderer {
       const aPx = (body.radius + body.atmosphere.height) * ppm;
       if (aPx - rPx > 1.5) points += fillDisc(g, c, aPx, rect, body.atmosphere.colour, 0.22 * alpha);
     }
+    if (body.rings) points += fillRing(g, c, body.rings.inner * ppm, body.rings.outer * ppm, rect, body.rings.colour, 0.32 * alpha);
     if (!body.parent && rPx < 60) {
       // A soft glow so the star reads at system scale.
       g.circle(c.x, c.y, Math.max(rPx, minPx) * 2.2).fill({ color: body.colour, alpha: 0.12 * alpha });
@@ -637,6 +638,24 @@ function strokeRuns(g: Graphics, runs: Vec2[][], style: { width: number; color: 
   }
   if (n > 0) g.stroke(style);
   return n;
+}
+
+/** A ring system seen from above the orbital plane: an annulus, small or huge. Returns points used. */
+function fillRing(g: Graphics, c: Vec2, innerPx: number, outerPx: number, rect: Rect, color: number, alpha: number): number {
+  if (!(outerPx - innerPx > 0.75)) return 0;
+  if (outerPx < BIG_DISC_PX) {
+    if (c.x + outerPx < rect.minX || c.x - outerPx > rect.maxX || c.y + outerPx < rect.minY || c.y - outerPx > rect.maxY) return 0;
+    g.circle(c.x, c.y, outerPx).fill({ color, alpha }).circle(c.x, c.y, innerPx).cut();
+    return 2;
+  }
+  const outer = circlePolygon(c.x, c.y, outerPx, rect);
+  if (outer.length < 3) return 0;
+  const inner = circlePolygon(c.x, c.y, innerPx, rect);
+  // The whole screen inside the hole: nothing of the ring is visible.
+  if (inner.length === 4 && outer.length === 4 && inner.every((p, i) => p.x === outer[i].x && p.y === outer[i].y)) return 0;
+  g.poly(outer.flatMap((p) => [p.x, p.y]), true).fill({ color, alpha });
+  if (inner.length >= 3) g.poly(inner.flatMap((p) => [p.x, p.y]), true).cut();
+  return outer.length + inner.length;
 }
 
 function fillDisc(g: Graphics, c: Vec2, rPx: number, rect: Rect, color: number, alpha: number): number {
