@@ -4,7 +4,7 @@ import { Portrait } from './Portrait';
 
 /** Styles for the Staff scene and the crew picker (S15). Builds on `.wxa-*`, `.wxt-*`, `.wxc-*`. */
 export const STAFF_CSS = `
-.wxs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; padding: 10px; }
+.wxs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; padding: 10px; }
 .wxs-card {
   display: grid; grid-template-columns: auto 1fr; gap: 4px 11px; padding: 9px 10px 9px 9px; border-radius: 6px;
   background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02)); border: 1px solid var(--wx-edge);
