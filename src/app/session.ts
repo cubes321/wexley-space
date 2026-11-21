@@ -1,242 +1,553 @@
 import { signal } from '@preact/signals';
-import type { Blueprint, SaveGame, World } from '../core/types';
-import { canRecover, clearLaunchSite, recoverVessel } from '../core/world';
-import { deserialize, SaveError, saveFromJson, saveToJson, serialize } from '../core/save';
+import type { Blueprint, SaveGame, SimEvent, VesselId, World } from '../core/types';
+import { canRecover, clearLaunchSite, emptyWorldState, recoverVessel } from '../core/world';
+import {
+  deserialize,
+  isCrewed,
+  isObject,
+  makeProgrammeSave,
+  newProgrammeMeta,
+  programmeToText,
+  serialize,
+  type ProgrammeMeta,
+  type ProgrammeSave,
+  type ProgrammeStats,
+  type SaveCheck,
+} from '../core/save';
 import { flightMemo, newRecord, observeRecord, type FlightRecord, type Memo } from './flightRecord';
+import {
+  assessDeparture,
+  padOccupants,
+  releaseActiveVessel,
+  renameVessel,
+  terminateVessel,
+  type Departure,
+} from './programmeOps';
+import { browserStore, MANUAL_SLOTS, SaveStore, slotName, type KeyValueStore, type SlotId, type SlotInfo } from './saves';
+import { observeStats, programmeMemo, programmeSummaryLine } from './stats';
+
+export { STORAGE_KEYS, memoryStore, browserStore, type KeyValueStore } from './saves';
 
 /**
- * The player's session around the world (S5): launch snapshots for "revert", quicksave and
- * quickload, the autosave on the pad, "continue", recovery, and the record of the current flight
- * for the post-flight memo. It changes the world only by replacing `world.state` with a loaded
- * snapshot or through core functions (spawnOnPad, recoverVessel, clearLaunchSite).
+ * The player's space programme around the world (S5, rebuilt by S11).
  *
- * localStorage keys:
- *   wexley.save.quick    the quicksave (F5 / F9)
- *   wexley.save.auto     the autosave written when a rocket reaches the pad
- *   wexley.save.latest   'quick' | 'auto': which of the two is newer ("Continue")
- *   wexley.session       { launch, preLaunch, record }: revert snapshots of the current flight
+ * - **The programme**: a name and lifetime statistics alongside the world. `programme` is null
+ *   for a debug world (a fixture or a deep link), and then nothing is ever written to storage.
+ * - **Saves**: an autosave ("Continue"), the quicksave (F5 / F9) and three manual slots, all
+ *   version-2 programme saves (see `saves.ts`); export / import as text.
+ * - **Flights**: launching (snapshots for "revert"), the record for the post-flight memo,
+ *   recovery, and leaving a flight for the hub (the vessel stays in the world).
+ * - **The fleet**: fly, rename, recover and terminate any vessel from the tracking station.
+ *
+ * It changes the world only by replacing `world.state` with a loaded snapshot, through core
+ * functions (spawnOnPad, switchVessel, recoverVessel, clearLaunchSite) or through the helpers
+ * in `programmeOps.ts`.
+ *
+ * Revert rules: "Revert to launch" restores the world exactly as it was when the current rocket
+ * was put on the pad: every other vessel and the clock go back too. The snapshots belong to one
+ * flight and are dropped when the player leaves that flight for the hub, recovers it, or flies
+ * a different vessel from the tracking station.
  */
 
-export const STORAGE_KEYS = {
-  quick: 'wexley.save.quick',
-  auto: 'wexley.save.auto',
-  latest: 'wexley.save.latest',
-  session: 'wexley.session',
-} as const;
-
-export interface KeyValueStore {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+/** A revert snapshot: the world and the statistics as they were. */
+export interface RevertPoint {
+  save: SaveGame;
+  stats: ProgrammeStats;
 }
 
-/** localStorage when it works, otherwise a throwaway in-memory store. */
-export function browserStore(): KeyValueStore {
-  const memory = new Map<string, string>();
-  const fallback: KeyValueStore = {
-    getItem: (k) => memory.get(k) ?? null,
-    setItem: (k, v) => void memory.set(k, v),
-  };
-  try {
-    const ls = globalThis.localStorage;
-    if (!ls) return fallback;
-    return {
-      getItem: (k) => {
-        try {
-          return ls.getItem(k);
-        } catch {
-          return fallback.getItem(k);
-        }
-      },
-      setItem: (k, v) => {
-        try {
-          ls.setItem(k, v);
-        } catch {
-          fallback.setItem(k, v);
-        }
-      },
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-interface SessionSnapshot {
-  launch: SaveGame | null;
-  preLaunch: SaveGame | null;
+/** What the programme save carries for the app (`ProgrammeSave.app`). */
+export interface SessionData {
+  launch: RevertPoint | null;
+  preLaunch: RevertPoint | null;
   record: FlightRecord | null;
 }
 
+export type Result = { ok: true; message: string } | { ok: false; message: string };
+
+/** Wall-clock seconds between automatic saves triggered by orbit or landing. */
+const AUTOSAVE_GAP_MS = 20_000;
+
 /** How the app labels saves (the core never reads the clock). */
-const stamp = (what: string): string => `${what} · ${new Date().toLocaleString('en-GB')}`;
+const stamp = (what: string): string => `${what} · ${new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}`;
+
+const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 export class GameSession {
+  /** The programme being played; null for a debug world (never saved). */
+  programme: ProgrammeMeta | null = null;
   /** State at the moment the current rocket was put on the pad ("Revert to launch"). */
-  private launch: SaveGame | null = null;
+  private launch: RevertPoint | null = null;
   /** State just before that ("Revert to builder"). */
-  private preLaunch: SaveGame | null = null;
+  private preLaunch: RevertPoint | null = null;
   /** Highlights of the current flight. */
   record: FlightRecord | null = null;
   /** Memo shown over whatever scene is up (post-flight summary). null = none. */
   readonly memo = signal<Memo | null>(null);
+  /** Bumped whenever the programme, the fleet or the saves change (UI refresh). */
+  readonly revision = signal(0);
+  /** The last save problem, for a notice; null when the last write worked. */
+  readonly saveError = signal<string | null>(null);
+  readonly saves: SaveStore;
+  /** Ids of crewed vessels as of the last observe(), to count losses. */
+  private crewed = new Set<VesselId>();
+  private lastAutosave = -Infinity;
+  /** An autosave to write after the next world step (once an abandoned vessel is gone). */
+  private pendingAutosave: string | null = null;
 
   constructor(
     private readonly world: World,
-    private readonly store: KeyValueStore = browserStore(),
-  ) {}
+    store: KeyValueStore = browserStore(),
+    private readonly now: () => number = () => Date.now(),
+  ) {
+    const check: SaveCheck = { system: world.system, catalogue: world.catalogue };
+    this.saves = new SaveStore(store, world.system, check);
+  }
+
+  private get check(): SaveCheck {
+    return { system: this.world.system, catalogue: this.world.catalogue };
+  }
+
+  private get home(): string {
+    return this.world.system.launchSite.bodyId;
+  }
+
+  private bump(): void {
+    this.revision.value++;
+  }
+
+  /** Is a real (saved) programme running? */
+  get active(): boolean {
+    return this.programme !== null;
+  }
+
+  /** False when the browser refuses storage: saves last only until the page closes. */
+  get persistent(): boolean {
+    return this.saves.kv.persistent !== false;
+  }
+
+  // --- The programme -----------------------------------------------------------------------------
+
+  /** Start a fresh programme: an empty world at ut 0. Overwrites the autosave. */
+  newProgramme(name: string): void {
+    this.world.state = emptyWorldState();
+    this.programme = newProgrammeMeta(name, this.home);
+    this.saves.remove('quick'); // F9 must not load the previous programme
+    this.clearFlight();
+    this.memo.value = null;
+    this.lastAutosave = -Infinity;
+    this.autosave('New programme', true);
+    this.bump();
+  }
+
+  /** Rename the programme. */
+  renameProgramme(name: string): void {
+    if (!this.programme || !name.trim()) return;
+    this.programme.name = name.trim().slice(0, 60);
+    this.autosave('Programme renamed');
+  }
+
+  private summaryLine(): string | undefined {
+    return this.programme ? programmeSummaryLine(this.programme, this.world.state, this.world.system, this.world.catalogue) : undefined;
+  }
+
+  /** The programme memo for the hub, or null for a debug world. */
+  programmeMemo(): Memo | null {
+    return this.programme ? programmeMemo(this.programme, this.world.state, this.world.system, this.world.catalogue) : null;
+  }
+
+  /** Make this save the running programme. */
+  private adopt(save: ProgrammeSave, legacySession: unknown = undefined): void {
+    this.world.state = save.world;
+    this.programme = save.programme;
+    const data = legacySession !== undefined ? this.readLegacySession(legacySession, save.programme.stats) : this.readSessionData(save.app);
+    this.launch = data.launch;
+    this.preLaunch = data.preLaunch;
+    this.record = data.record;
+    this.memo.value = null;
+    this.crewed.clear();
+    this.lastAutosave = -Infinity;
+    this.pendingAutosave = null;
+    this.bump();
+  }
+
+  private readRevertPoint(x: unknown): RevertPoint | null {
+    if (!isObject(x) || !isObject(x.stats)) return null;
+    try {
+      const world = deserialize(x.save, this.check);
+      return { save: { version: 1, label: String((x.save as { label?: unknown }).label ?? ''), world }, stats: copy(x.stats) as unknown as ProgrammeStats };
+    } catch {
+      return null;
+    }
+  }
+
+  private readSessionData(app: unknown): SessionData {
+    if (!isObject(app)) return { launch: null, preLaunch: null, record: null };
+    const record = isObject(app.record) && typeof app.record.vesselId === 'string' ? (copy(app.record) as unknown as FlightRecord) : null;
+    return { launch: this.readRevertPoint(app.launch), preLaunch: this.readRevertPoint(app.preLaunch), record };
+  }
+
+  /** Wave 2 kept `{ launch, preLaunch, record }` of bare version-1 saves under `wexley.session`. */
+  private readLegacySession(x: unknown, stats: ProgrammeStats): SessionData {
+    if (!isObject(x)) return { launch: null, preLaunch: null, record: null };
+    const wrap = (s: unknown) => this.readRevertPoint({ save: s, stats });
+    const record = isObject(x.record) && typeof x.record.vesselId === 'string' ? (copy(x.record) as unknown as FlightRecord) : null;
+    return { launch: wrap(x.launch), preLaunch: wrap(x.preLaunch), record };
+  }
+
+  private sessionData(): SessionData {
+    return { launch: this.launch, preLaunch: this.preLaunch, record: this.record };
+  }
+
+  /** The running programme as a save. */
+  snapshot(label: string): ProgrammeSave | null {
+    if (!this.programme) return null;
+    return makeProgrammeSave(this.world.state, this.programme, label, this.sessionData());
+  }
+
+  // --- Saves -------------------------------------------------------------------------------------
+
+  /**
+   * Write the autosave. Skipped for a debug world, and (unless `force`) if one was written by an
+   * automatic trigger in the last 20 s. Returns an error message, or null.
+   */
+  autosave(reason: string, force = true): string | null {
+    const save = this.snapshot(stamp(`Autosave · ${reason}`));
+    if (!save) return null;
+    const t = this.now();
+    if (!force && t - this.lastAutosave < AUTOSAVE_GAP_MS) return null;
+    this.lastAutosave = t;
+    const err = this.saves.write('auto', save);
+    this.saveError.value = err;
+    this.bump();
+    return err;
+  }
+
+  /** Slot list for the save / load panels (autosave, quicksave, the manual slots). */
+  slotList(ids?: SlotId[]): SlotInfo[] {
+    void this.revision.value; // re-read when saves change
+    return this.saves.list(ids);
+  }
+
+  /** What "Continue" would load: the autosave, else a Wave 2 save. */
+  continueInfo(): { label: string; programmeName: string } | { error: string } | null {
+    const r = this.saves.read('auto');
+    if (r.ok) return { label: r.save.label, programmeName: r.save.programme.name };
+    if (!('empty' in r)) return { error: r.error };
+    const legacy = this.saves.readLegacy();
+    if (!legacy) return null;
+    if ('error' in legacy) return { error: legacy.error };
+    return { label: legacy.save.label, programmeName: legacy.save.programme.name };
+  }
+
+  /** Resume the programme from the autosave (or migrate a Wave 2 save). */
+  continueProgramme(): Result {
+    const r = this.saves.read('auto');
+    if (r.ok) {
+      this.adopt(r.save);
+      return { ok: true, message: 'Programme resumed. Nobody noticed you were gone.' };
+    }
+    if (!('empty' in r)) return { ok: false, message: `The autosave could not be read: ${r.error}` };
+    const legacy = this.saves.readLegacy();
+    if (!legacy) return { ok: false, message: 'No programme on file.' };
+    if ('error' in legacy) return { ok: false, message: `The old save could not be read: ${legacy.error}` };
+    this.adopt(legacy.save, legacy.session);
+    this.autosave('Migrated from an older save');
+    return { ok: true, message: 'An older save was migrated to the new filing system.' };
+  }
+
+  saveToSlot(id: (typeof MANUAL_SLOTS)[number] | 'quick', label?: string): Result {
+    const name = this.programme?.name ?? 'Programme';
+    const save = this.snapshot(stamp(label?.trim() || name));
+    if (!save) return { ok: false, message: 'Nothing to save: this is a debug world, not a programme.' };
+    const err = this.saves.write(id, save);
+    this.saveError.value = err;
+    this.bump();
+    return err ? { ok: false, message: err } : { ok: true, message: `Saved to ${slotName(id)}. Filed in triplicate.` };
+  }
+
+  loadSlot(id: SlotId): Result {
+    const r = this.saves.read(id);
+    if (!r.ok) return { ok: false, message: r.error };
+    this.adopt(r.save);
+    this.autosave(`Loaded ${slotName(id)}`);
+    return { ok: true, message: `${slotName(id)} loaded. Previous timeline archived.` };
+  }
+
+  /** The running programme as text for a file. */
+  exportText(): string | null {
+    const save = this.snapshot(stamp(`Export · ${this.programme?.name ?? ''}`));
+    return save ? programmeToText(save, true) : null;
+  }
+
+  /** Load a programme from exported text (any supported version). Becomes the running programme. */
+  importText(text: string): Result {
+    const r = this.saves.readText(text);
+    if (!r.ok) return { ok: false, message: r.error };
+    this.adopt(r.save);
+    this.autosave('Imported');
+    return { ok: true, message: `Imported "${r.save.programme.name}". Compliance has stamped it.` };
+  }
+
+  /** Returns a message for the HUD. */
+  quicksave(): string {
+    const r = this.saveToSlot('quick', 'Quicksave');
+    if (!r.ok) return r.message;
+    this.autosave('Quicksave');
+    return this.persistent ? 'Quicksaved. Filed in triplicate.' : 'Quicksaved, but only until the page closes: browser storage is blocked.';
+  }
+
+  /** Returns a message for the HUD. */
+  quickload(): string {
+    const r = this.saves.read('quick');
+    if (!r.ok) return 'empty' in r ? 'No quicksave on file.' : `No quickload: ${r.error}`;
+    this.adopt(r.save);
+    return 'Quickload complete. Previous timeline archived.';
+  }
 
   // --- Launch and revert -------------------------------------------------------------------------
+
+  private revertPoint(label: string): RevertPoint {
+    return { save: serialize(this.world, label), stats: copy(this.programme?.stats ?? newProgrammeMeta('', this.home).stats) };
+  }
+
+  /** Vessels standing on the launch pad. */
+  padOccupants() {
+    return padOccupants(this.world.state, this.world.system);
+  }
+
+  /**
+   * Clear the pad before a launch: 'recover' counts them as recovered (with a memo for a flown
+   * one), 'scrap' as terminated. Returns how many were removed.
+   */
+  clearPad(how: 'recover' | 'scrap'): number {
+    const occupants = this.padOccupants();
+    for (const v of occupants) {
+      if (how === 'recover') this.recoverById(v.id, false);
+      else this.terminate(v.id);
+    }
+    return occupants.length;
+  }
 
   /** Clear the pad, put the rocket on it, remember both states and autosave. */
   launchRocket(blueprint: Blueprint): void {
     this.memo.value = null;
-    this.preLaunch = serialize(this.world, 'Before launch');
-    clearLaunchSite(this.world);
+    // Leaving whatever was being flown: it stays where it is (the hub flow checks safety first).
+    if (this.world.state.activeVesselId !== null) releaseActiveVessel(this.world);
+    this.preLaunch = this.revertPoint('Before launch');
+    const removed = clearLaunchSite(this.world);
+    if (this.programme) this.programme.stats.vesselsTerminated += removed.length;
     const id = this.world.spawnOnPad(blueprint);
-    this.launch = serialize(this.world, stamp(`On the pad: ${blueprint.name}`));
+    if (this.programme) this.programme.stats.flightsLaunched++;
+    this.launch = this.revertPoint(stamp(`On the pad: ${blueprint.name}`));
     const v = this.world.state.vessels.find((x) => x.id === id)!;
-    this.record = newRecord(v);
-    this.writeSave('auto', this.launch);
-    this.persistSession();
+    this.record = newRecord(v, this.programme?.stats.flightsLaunched);
+    this.autosave(`On the pad: ${blueprint.name}`);
+    this.bump();
   }
 
   get canRevertToLaunch(): boolean {
     return this.launch !== null;
   }
 
+  /** How many vessels "Revert to launch" brings back (null when it is not available). */
+  get launchVesselCount(): number | null {
+    return this.launch ? this.launch.save.world.vessels.length : null;
+  }
+
   get canRevertToBuilder(): boolean {
     return this.preLaunch !== null;
   }
 
+  private restore(p: RevertPoint): void {
+    this.world.state = deserialize(p.save, this.check);
+    if (this.programme) this.programme.stats = copy(p.stats);
+    this.crewed.clear();
+    this.bump();
+  }
+
+  /** Back to the moment the rocket was put on the pad: every vessel and the clock go back too. */
   revertToLaunch(): boolean {
     if (!this.launch) return false;
-    this.world.state = deserialize(this.launch);
+    this.restore(this.launch);
     const v = this.world.state.vessels.find((x) => x.id === this.world.state.activeVesselId);
-    this.record = v ? newRecord(v) : null;
+    this.record = v ? newRecord(v, this.programme?.stats.flightsLaunched) : null;
+    this.memo.value = null;
     return true;
   }
 
+  /** Back to just before the launch (the rocket was never built). */
   revertToBuilder(): boolean {
     if (!this.preLaunch) return false;
-    this.world.state = deserialize(this.preLaunch);
-    this.record = null;
+    this.restore(this.preLaunch);
+    this.clearFlight();
+    this.memo.value = null;
+    this.autosave('Reverted to the builder');
     return true;
   }
 
-  /** Treat the current state as the start of a flight (fixtures, debug). */
+  /** Treat the current state as the start of a flight (fixtures, debug). Not a programme. */
   adoptCurrentState(): void {
-    this.launch = serialize(this.world, 'Fixture');
+    this.programme = null;
+    this.launch = this.revertPoint('Fixture');
     this.preLaunch = null;
     const v = this.world.state.vessels.find((x) => x.id === this.world.state.activeVesselId);
     this.record = v ? newRecord(v) : null;
+    this.crewed.clear();
+    this.bump();
   }
 
-  // --- During a flight -------------------------------------------------------------------------------
+  private clearFlight(): void {
+    this.launch = null;
+    this.preLaunch = null;
+    this.record = null;
+  }
 
-  /** Called every frame while the world runs. */
+  // --- While the world runs --------------------------------------------------------------------
+
+  /** Called after every batch of world steps. */
   observe(): void {
     const s = this.world.state;
-    if (this.record) observeRecord(this.record, s, this.world.system);
-    else {
+    if (this.record && s.vessels.some((x) => x.id === this.record!.vesselId)) {
+      const wasOrbit = this.record.reachedOrbit;
+      observeRecord(this.record, s, this.world.system);
+      // Counted once per launched flight (a vessel picked up again from tracking has no flightNumber).
+      if (!wasOrbit && this.record.reachedOrbit && this.programme && this.record.flightNumber) {
+        this.programme.stats.orbitsAchieved++;
+        this.autosave(`In orbit: ${this.record.vesselName}`, false);
+      }
+    } else if (!this.record) {
       const v = s.vessels.find((x) => x.id === s.activeVesselId);
       if (v) this.record = newRecord(v);
     }
+    if (this.programme) observeStats(this.programme.stats, s, this.world.system, this.world.catalogue);
+    this.crewed.clear();
+    for (const v of s.vessels) if (isCrewed(v, this.world.catalogue)) this.crewed.add(v.id);
+    if (this.pendingAutosave) {
+      const reason = this.pendingAutosave;
+      this.pendingAutosave = null;
+      this.autosave(reason);
+    }
   }
+
+  /** Sim events, before observe(): losses and the landing autosave. */
+  onEvents(events: SimEvent[]): void {
+    let changed = false;
+    for (const e of events) {
+      if (e.type === 'vesselRemoved' && this.crewed.has(e.vesselId)) {
+        this.crewed.delete(e.vesselId);
+        if (this.programme) this.programme.stats.vesselsLost++;
+        changed = true;
+      } else if (e.type === 'landed' && e.vesselId === this.world.state.activeVesselId && (this.record?.maxAltitude ?? 0) > 100) {
+        const v = this.world.state.vessels.find((x) => x.id === e.vesselId);
+        this.autosave(`Landed: ${v?.name ?? 'vessel'}`, false);
+      }
+    }
+    if (changed) this.bump();
+  }
+
+  // --- Flights and the fleet ---------------------------------------------------------------------
 
   get canRecover(): boolean {
     const s = this.world.state;
     return canRecover(this.world.system, s.vessels.find((x) => x.id === s.activeVesselId));
   }
 
+  canRecoverVessel(id: VesselId): boolean {
+    return canRecover(this.world.system, this.world.state.vessels.find((x) => x.id === id));
+  }
+
   /** Recover the active vessel and post the flight memo. Returns false if it cannot be recovered. */
   recover(): boolean {
     const id = this.world.state.activeVesselId;
-    if (id === null) return false;
+    return id !== null && this.recoverById(id);
+  }
+
+  /** Recover any vessel landed on the home world (the tracking station's Recover). */
+  recoverById(id: VesselId, withMemo = true): boolean {
+    const v = this.world.state.vessels.find((x) => x.id === id);
+    if (!v) return false;
     const rec = this.record?.vesselId === id ? this.record : null;
     if (rec) observeRecord(rec, this.world.state, this.world.system);
+    const crewed = isCrewed(v, this.world.catalogue);
+    const name = v.name;
     if (!recoverVessel(this.world, id)) return false;
-    this.memo.value = rec ? flightMemo(rec, this.world.system, { kind: 'recovered' }) : null;
-    this.record = null;
-    this.launch = null;
-    this.preLaunch = null;
-    this.persistSession();
+    if (this.programme && crewed) this.programme.stats.vesselsRecovered++;
+    this.crewed.delete(id);
+    if (withMemo) {
+      this.memo.value = rec
+        ? flightMemo(rec, this.world.system, { kind: 'recovered' }, this.summaryLine())
+        : {
+            title: 'Asset recovery',
+            subject: `RE: ${name}, returned to inventory`,
+            lines: [`${name} has been collected from the field and returned to stores.`, 'Logistics would like it known that they were not consulted.'],
+            signoff: 'Facilities Management.',
+          };
+    }
+    if (rec) this.clearFlight();
+    this.autosave(`Recovered: ${name}`);
     return true;
+  }
+
+  /** Remove a vessel for good (tracking station). */
+  terminate(id: VesselId): boolean {
+    if (!terminateVessel(this.world, id)) return false;
+    if (this.programme) this.programme.stats.vesselsTerminated++;
+    this.crewed.delete(id);
+    if (this.record?.vesselId === id) this.clearFlight();
+    this.autosave('Vessel terminated');
+    return true;
+  }
+
+  rename(id: VesselId, name: string): boolean {
+    if (!renameVessel(this.world, id, name)) return false;
+    if (this.record?.vesselId === id) this.record.vesselName = name.trim().slice(0, 40);
+    this.autosave('Vessel renamed');
+    return true;
+  }
+
+  /**
+   * Take control of a vessel from the tracking station. A vessel flown this way has no launch
+   * to revert to (that flight was filed when the player left it).
+   */
+  fly(id: VesselId): Result {
+    const s = this.world.state;
+    const v = s.vessels.find((x) => x.id === id);
+    if (!v) return { ok: false, message: 'That vessel is no longer on the books.' };
+    if (s.activeVesselId === id) return { ok: true, message: `Resuming ${v.name}.` };
+    if (!this.world.switchVessel(id)) return { ok: false, message: 'Switch refused: the current vessel is still in flight.' };
+    if (this.record?.vesselId !== id) {
+      this.clearFlight();
+      this.record = newRecord(v);
+    }
+    this.bump();
+    return { ok: true, message: `Now flying ${v.name}.` };
+  }
+
+  /** What happens to the active vessel if the player leaves the flight now. */
+  departure(): Departure {
+    return assessDeparture(this.world);
+  }
+
+  /**
+   * Leave the flight for the hub: the active vessel stays in the world unattended (if it is not
+   * stable the world will lose it), the flight's revert snapshots are filed away, and the
+   * programme is autosaved.
+   */
+  leaveFlight(): void {
+    const d = this.departure();
+    releaseActiveVessel(this.world);
+    this.clearFlight();
+    if (d.kind === 'doomed') {
+      // The world removes it on the next step; save after that, so the loss is on file.
+      this.pendingAutosave = `${d.vessel.name} abandoned`;
+    } else {
+      this.autosave(d.kind === 'safe' ? `${d.vessel.name} left ${d.how === 'landed' ? 'landed' : 'in orbit'}` : 'Back at the hub');
+    }
+    this.bump();
   }
 
   /** The memo for a flight that ended with the vessel destroyed. */
   lossMemo(reason: string): Memo | null {
-    return this.record ? flightMemo(this.record, this.world.system, { kind: 'lost', reason }) : null;
-  }
-
-  // --- Saves ------------------------------------------------------------------------------------------
-
-  private writeSave(slot: 'quick' | 'auto', save: SaveGame): void {
-    this.store.setItem(STORAGE_KEYS[slot], saveToJson(save));
-    this.store.setItem(STORAGE_KEYS.latest, slot);
-  }
-
-  private readSave(slot: 'quick' | 'auto'): SaveGame | null {
-    const text = this.store.getItem(STORAGE_KEYS[slot]);
-    if (!text) return null;
-    try {
-      return saveFromJson(text);
-    } catch (e) {
-      if (e instanceof SaveError) return null;
-      throw e;
-    }
-  }
-
-  private persistSession(): void {
-    const snap: SessionSnapshot = { launch: this.launch, preLaunch: this.preLaunch, record: this.record };
-    this.store.setItem(STORAGE_KEYS.session, JSON.stringify(snap));
-  }
-
-  private restoreSession(): void {
-    const text = this.store.getItem(STORAGE_KEYS.session);
-    if (!text) return;
-    try {
-      const snap = JSON.parse(text) as SessionSnapshot;
-      this.launch = snap.launch ? { ...snap.launch, world: deserialize(snap.launch) } : null;
-      this.preLaunch = snap.preLaunch ? { ...snap.preLaunch, world: deserialize(snap.preLaunch) } : null;
-      this.record = snap.record ?? null;
-    } catch {
-      this.launch = null;
-      this.preLaunch = null;
-    }
-  }
-
-  /** Returns a message for the HUD. */
-  quicksave(): string {
-    this.writeSave('quick', serialize(this.world, stamp('Quicksave')));
-    this.persistSession();
-    return 'Quicksaved. Filed in triplicate.';
-  }
-
-  /** Returns a message for the HUD. */
-  quickload(): string {
-    const save = this.readSave('quick');
-    if (!save) return 'No quicksave on file.';
-    this.world.state = save.world;
-    this.restoreSession();
-    return 'Quickload complete. Previous timeline archived.';
-  }
-
-  /** Label of the save "Continue" would load, or null if there is none. */
-  get continueLabel(): string | null {
-    const save = this.latestSave();
-    return save ? save.label : null;
-  }
-
-  private latestSave(): SaveGame | null {
-    const first = this.store.getItem(STORAGE_KEYS.latest) === 'auto' ? 'auto' : 'quick';
-    return this.readSave(first) ?? this.readSave(first === 'auto' ? 'quick' : 'auto');
-  }
-
-  /** Load the newest save. Returns false if there is none. */
-  continueGame(): boolean {
-    const save = this.latestSave();
-    if (!save) return false;
-    this.world.state = save.world;
-    this.restoreSession();
-    return true;
+    return this.record ? flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine()) : null;
   }
 }

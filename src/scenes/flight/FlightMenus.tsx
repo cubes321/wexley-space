@@ -4,9 +4,12 @@ import { FlightSettings } from '../../audio/FlightSettings';
 import { APP_CSS, Buttons, MemoBody, Panel, type MenuItem } from '../../app/ui';
 
 /**
- * The flight scene's own overlays (S5): the Esc menu, the flight-ended panel, and a hint to
- * recover a vessel that has landed back home. The scene owns the state; these only draw it.
+ * The flight scene's own overlays (S5, S11): the Esc menu, the flight-ended panel, the
+ * "leave it behind?" question, and a hint to recover a vessel that has landed back home. The
+ * scene owns the state; these only draw it.
  */
+
+export type LeaveTarget = 'hub' | 'tracking' | 'start';
 
 export interface FlightMenuModel {
   /** Esc menu open (the world is paused while it is). */
@@ -15,6 +18,8 @@ export interface FlightMenuModel {
   ended: Signal<{ memo: Memo | null } | null>;
   /** Show the "recover" hint (landed back on the home world after a flight). */
   recoverHint: Signal<string | null>;
+  /** Leaving would lose the vessel: ask first. */
+  leaving: Signal<{ to: LeaveTarget; vesselName: string; reason: string } | null>;
 }
 
 export interface FlightMenuActions {
@@ -24,27 +29,49 @@ export interface FlightMenuActions {
   revertToLaunch(): void;
   revertToBuilder(): void;
   recover(): void;
-  mainMenu(): void;
-  /** Go to the builder without reverting (the world keeps whatever is in it). */
-  toBuilder(): void;
+  /** Leave the flight (the vessel stays in the world if it is stable; asks first if not). */
+  leave(to: LeaveTarget): void;
+  /** Leave anyway after the warning. */
+  abandon(): void;
+  cancelLeave(): void;
   canRevertToLaunch: () => boolean;
   canRevertToBuilder: () => boolean;
   canRecover: () => boolean;
+  /** What "Revert to launch" will bring back, or null when it is not available. */
+  revertNote: () => string | null;
 }
 
 export function FlightMenus({ model, actions }: { model: FlightMenuModel; actions: FlightMenuActions }) {
   const ended = model.ended.value;
   const open = model.menuOpen.value;
   const hint = model.recoverHint.value;
+  const leaving = model.leaving.value;
+  const revertNote = actions.revertNote();
 
   let body = null;
-  if (ended) {
+  if (leaving) {
+    const items: MenuItem[] = [
+      { label: `Abandon ${leaving.vesselName} and leave`, primary: true, onClick: actions.abandon },
+      ...(actions.canRevertToLaunch() ? [{ label: 'Revert to launch instead', onClick: actions.revertToLaunch }] : []),
+      { label: 'Stay with it', key: 'Esc', onClick: actions.cancelLeave },
+    ];
+    body = (
+      <div class="wxa-backdrop" onClick={(e) => e.target === e.currentTarget && actions.cancelLeave()}>
+        <Panel kicker="Flight Operations · Duty of care" heading={`Leave ${leaving.vesselName} behind?`}>
+          <p>
+            If you leave now, {leaving.vesselName} will be lost: {leaving.reason}. Unattended vessels are kept only
+            when landed or in a stable orbit.
+          </p>
+          <Buttons items={items} />
+        </Panel>
+      </div>
+    );
+  } else if (ended) {
     const items: MenuItem[] = [
       { label: 'Revert to launch', primary: true, disabled: !actions.canRevertToLaunch(), onClick: actions.revertToLaunch },
-      actions.canRevertToBuilder()
-        ? { label: 'Revert to builder', onClick: actions.revertToBuilder }
-        : { label: 'Back to builder', onClick: actions.toBuilder },
-      { label: 'Main menu', onClick: actions.mainMenu },
+      ...(actions.canRevertToBuilder() ? [{ label: 'Revert to builder', onClick: actions.revertToBuilder }] : []),
+      { label: 'Return to hub', primary: !actions.canRevertToLaunch(), onClick: () => actions.leave('hub') },
+      { label: 'Main menu', onClick: () => actions.leave('start') },
     ];
     body = (
       <div class="wxa-backdrop">
@@ -52,8 +79,9 @@ export function FlightMenus({ model, actions }: { model: FlightMenuModel; action
           {ended.memo ? (
             <MemoBody memo={ended.memo} />
           ) : (
-            <p class="wxa-dim">There is nothing here to fly. The board suggests building something.</p>
+            <p class="wxa-dim">There is nothing here to fly. The board suggests building something, or visiting the tracking station.</p>
           )}
+          {revertNote && <p class="wxa-note">{revertNote}</p>}
           <Buttons items={items} />
           <FlightSettings />
         </Panel>
@@ -70,14 +98,26 @@ export function FlightMenus({ model, actions }: { model: FlightMenuModel; action
         title: actions.canRecover() ? undefined : 'Only a vessel landed on Brindle can be recovered',
         onClick: actions.recover,
       },
-      { label: 'Revert to launch', disabled: !actions.canRevertToLaunch(), onClick: actions.revertToLaunch },
+      {
+        label: 'Revert to launch',
+        disabled: !actions.canRevertToLaunch(),
+        title: revertNote ?? 'No launch on file for this vessel: flights resumed from the tracking station are final',
+        onClick: actions.revertToLaunch,
+      },
       { label: 'Revert to builder', disabled: !actions.canRevertToBuilder(), onClick: actions.revertToBuilder },
-      { label: 'Main menu', onClick: actions.mainMenu },
+      { label: 'Tracking station', onClick: () => actions.leave('tracking') },
+      { label: 'Return to hub', onClick: () => actions.leave('hub') },
+      { label: 'Main menu', onClick: () => actions.leave('start') },
     ];
     body = (
       <div class="wxa-backdrop" onClick={(e) => e.target === e.currentTarget && actions.resume()}>
         <Panel kicker="Paused · Flight Operations" heading="Options under review">
           <Buttons items={items} />
+          <p class="wxa-note" style={{ marginTop: '10px' }}>
+            {revertNote ?? 'Revert to launch is not available: this flight was resumed from the tracking station.'} Leaving
+            for the hub keeps a landed or orbiting vessel where it is.
+          </p>
+          <FlightSettings />
         </Panel>
       </div>
     );

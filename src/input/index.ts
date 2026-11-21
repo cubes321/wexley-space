@@ -1,4 +1,5 @@
 import type { ControlInput } from '../core/types';
+import { NEUTRAL_INPUT } from '../core/types';
 
 /**
  * Keyboard and mouse-wheel input. Owned by Session 0 (not edited during Wave 1).
@@ -10,12 +11,13 @@ import type { ControlInput } from '../core/types';
  *   S      throttle down        X  cut throttle        D  rotate clockwise
  *   Space  stage                T  cycle SAS           ,  .   time warp down / up
  *   M      toggle map           Esc  back / menu       wheel  zoom (scenes read it)
+ *   [  ]   previous / next vessel within 2 km (S11; a UI action, the scene asks the world)
  *
  * Ctrl and Alt are deliberately unused: Ctrl+W / Ctrl+T / Ctrl+D belong to the browser.
  * Keys pressed with Ctrl, Alt or Meta held are ignored.
  */
 
-export type UiAction = 'toggleMap' | 'escape';
+export type UiAction = 'toggleMap' | 'escape' | 'prevVessel' | 'nextVessel';
 
 const isTyping = (e: KeyboardEvent): boolean => {
   const t = e.target as HTMLElement | null;
@@ -26,6 +28,8 @@ export class InputManager {
   private down = new Set<string>();
   private edges = new Set<string>();
   private wheel = 0;
+  /** Warp steps requested by on-screen buttons, delivered with the next sample. */
+  private queuedWarp = 0;
   private listeners = new Map<UiAction, Set<() => void>>();
   private cleanup: (() => void)[] = [];
 
@@ -37,6 +41,8 @@ export class InputManager {
         this.edges.add(e.code);
         if (e.code === 'KeyM') this.emit('toggleMap');
         if (e.code === 'Escape') this.emit('escape');
+        if (e.code === 'BracketLeft') this.emit('prevVessel');
+        if (e.code === 'BracketRight') this.emit('nextVessel');
       }
       this.down.add(e.code);
     };
@@ -78,10 +84,34 @@ export class InputManager {
       stage: edge('Space'),
       sasCycle: edge('KeyT'),
       sasMode: null,
-      warpStep: edge('Period') ? 1 : edge('Comma') ? -1 : 0,
+      warpStep: this.takeWarp(edge('Period') ? 1 : edge('Comma') ? -1 : 0),
     };
     this.edges.clear();
     return input;
+  }
+
+  /**
+   * Input for scenes where the player is not flying (hub, tracking station): neutral flight
+   * controls, only the time-warp request (keys and on-screen buttons) gets through.
+   */
+  sampleWarpOnly(): ControlInput {
+    const step = this.edges.has('Period') ? 1 : this.edges.has('Comma') ? -1 : 0;
+    this.edges.clear();
+    return { ...NEUTRAL_INPUT, warpStep: this.takeWarp(step) };
+  }
+
+  /** Ask for a warp step (+1 faster, -1 slower) from a button; delivered with the next sample. */
+  queueWarp(step: 1 | -1): void {
+    this.queuedWarp += step;
+  }
+
+  /** The key's warp step plus one queued step (the world takes one step per tick). */
+  private takeWarp(keyStep: -1 | 0 | 1): -1 | 0 | 1 {
+    if (keyStep !== 0) return keyStep;
+    if (this.queuedWarp === 0) return 0;
+    const step = this.queuedWarp > 0 ? 1 : -1;
+    this.queuedWarp -= step;
+    return step;
   }
 
   /**
@@ -90,6 +120,7 @@ export class InputManager {
    */
   drain(): void {
     this.edges.clear();
+    this.queuedWarp = 0;
   }
 
   /** Accumulated wheel movement since the last call (positive = scroll down = zoom out). */

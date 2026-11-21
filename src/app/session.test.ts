@@ -1,42 +1,174 @@
 import { describe, expect, it } from 'vitest';
+import { serialize } from '../core/save';
+import type { World } from '../core/types';
 import { NEUTRAL_INPUT, PHYSICS_DT } from '../core/types';
 import { createWorld } from '../core/world';
 import { PART_CATALOGUE } from '../data/parts';
 import { STARTER_ROCKET } from '../data/starterRocket';
 import { HALDEN_SYSTEM } from '../data/system';
-import { GameSession, STORAGE_KEYS, type KeyValueStore } from './session';
+import { loadFixture } from './fixtures';
+import { GameSession, memoryStore, STORAGE_KEYS } from './session';
 
-function memoryStore(): KeyValueStore & { data: Map<string, string> } {
-  const data = new Map<string, string>();
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
-}
-
-function setup() {
+function setup(store = memoryStore()) {
   const world = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
-  const store = memoryStore();
-  const session = new GameSession(world, store);
+  const session = new GameSession(world, store, () => 0);
   return { world, store, session };
 }
 
-const fly = (world: ReturnType<typeof createWorld>, seconds: number) => {
+const fly = (world: World, seconds: number) => {
   world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true, throttleSet: 1 });
   for (let i = 0; i < seconds * 60; i++) world.step(PHYSICS_DT, NEUTRAL_INPUT);
 };
 
-describe('game session', () => {
-  it('launch autosaves on the pad, and revert to launch restores it', () => {
-    const { world, store, session } = setup();
+const json = (x: unknown) => JSON.parse(JSON.stringify(x));
+
+describe('game session: the programme', () => {
+  it('a new programme autosaves, and Continue in a fresh session resumes it', () => {
+    const { session, store } = setup();
+    session.newProgramme('Project Upward');
+    expect(store.data.has(STORAGE_KEYS.auto)).toBe(true);
     session.launchRocket(STARTER_ROCKET);
-    expect(store.data.get(STORAGE_KEYS.latest)).toBe('auto');
-    const onPad = JSON.parse(JSON.stringify(world.state));
-    fly(world, 5);
-    expect(world.state.vessels[0].situation).toBe('flight');
+    const onPad = json(session['world'].state);
+
+    const again = setup(store);
+    expect(again.session.continueInfo()).toMatchObject({ programmeName: 'Project Upward' });
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.world.state).toEqual(onPad);
+    expect(again.session.programme?.stats.flightsLaunched).toBe(1);
+    expect(again.session.canRevertToLaunch).toBe(true);
+    expect(again.session.record?.flightNumber).toBe(1);
+  });
+
+  it('a debug world (fixture) is never written to storage', () => {
+    const { world, session, store } = setup();
+    world.state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+    session.adoptCurrentState();
+    expect(session.active).toBe(false);
+    session.autosave('page hidden');
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.saveToSlot(1).ok).toBe(false);
+    expect(store.data.size).toBe(0);
+  });
+
+  it('Continue with nothing on file, or a corrupt autosave, is reported and changes nothing', () => {
+    const { world, session, store } = setup();
+    expect(session.continueInfo()).toBeNull();
+    expect(session.continueProgramme()).toEqual({ ok: false, message: 'No programme on file.' });
+    store.data.set(STORAGE_KEYS.auto, '{"version":2,"format":"wexley-programme","world":{}}');
+    expect(session.continueInfo()).toMatchObject({ error: expect.stringMatching(/malformed/) });
+    const r = session.continueProgramme();
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/could not be read/);
+    expect(world.state.vessels).toEqual([]);
+  });
+
+  it('migrates a Wave 2 (version 1) save and its revert data on Continue', () => {
+    const { session: old, world: oldWorld, store } = setup();
+    oldWorld.spawnOnPad(STARTER_ROCKET);
+    const launch = serialize(oldWorld, 'On the pad: Intern One');
+    fly(oldWorld, 2);
+    store.data.set(STORAGE_KEYS.legacyQuick, JSON.stringify(serialize(oldWorld, 'Quicksave · old')));
+    store.data.set(STORAGE_KEYS.legacyLatest, 'quick');
+    store.data.set(STORAGE_KEYS.legacySession, JSON.stringify({ launch, preLaunch: null, record: null }));
+    void old;
+
+    const { session, world } = setup(store);
+    expect(session.continueInfo()).toMatchObject({ label: 'Quicksave · old (migrated)' });
+    expect(session.continueProgramme().ok).toBe(true);
+    expect(world.state).toEqual(json(oldWorld.state));
+    expect(session.programme?.stats.flightsLaunched).toBe(1);
+    expect(session.canRevertToLaunch).toBe(true);
+    expect(store.data.has(STORAGE_KEYS.auto)).toBe(true); // migrated into the new format
     expect(session.revertToLaunch()).toBe(true);
-    expect(world.state).toEqual(onPad);
+    expect(world.state.vessels[0].situation).toBe('landed');
+  });
+});
+
+describe('game session: saves', () => {
+  it('three manual slots save and load, and list their labels', () => {
+    const { world, session } = setup();
+    session.newProgramme('Slots');
+    session.launchRocket(STARTER_ROCKET);
+    fly(world, 2);
+    expect(session.saveToSlot(2, 'Before the big burn').ok).toBe(true);
+    const saved = json(world.state);
+    fly(world, 2);
+    const list = session.slotList();
+    expect(list.map((s) => s.id)).toEqual(['auto', 'quick', 1, 2, 3]);
+    expect(list[3]).toMatchObject({ status: 'ok', programmeName: 'Slots', vessels: 1 });
+    expect(list[3].label).toMatch(/^Before the big burn/);
+    expect(list[2].status).toBe('empty');
+    expect(session.loadSlot(2).ok).toBe(true);
+    expect(world.state).toEqual(saved);
+    expect(session.loadSlot(3)).toEqual({ ok: false, message: 'Slot 3 is empty.' });
+  });
+
+  it('reports a corrupt slot and a storage failure instead of failing', () => {
+    const store = memoryStore();
+    const { session } = setup(store);
+    session.newProgramme('P');
+    store.data.set('wexley.programme.slot.1', 'garbage');
+    expect(session.slotList([1])[0]).toMatchObject({ status: 'error', error: expect.stringMatching(/not valid JSON/) });
+    expect(session.loadSlot(1).ok).toBe(false);
+    store.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    const r = session.saveToSlot(3);
+    expect(r).toEqual({ ok: false, message: 'QuotaExceededError' });
+    expect(session.saveError.value).toBe('QuotaExceededError');
+  });
+
+  it('quicksave / quickload round-trip the world', () => {
+    const { world, session } = setup();
+    session.newProgramme('Q');
+    session.launchRocket(STARTER_ROCKET);
+    fly(world, 2);
+    expect(session.quicksave()).toMatch(/Quicksaved/);
+    const saved = json(world.state);
+    fly(world, 2);
+    expect(session.quickload()).toMatch(/complete/);
+    expect(world.state).toEqual(saved);
+    expect(session.canRevertToLaunch).toBe(true);
+  });
+
+  it('export, start a new programme, import it back', () => {
+    const { world, session } = setup();
+    session.newProgramme('Exported');
+    session.launchRocket(STARTER_ROCKET);
+    fly(world, 1);
+    const text = session.exportText()!;
+    const before = json(world.state);
+    session.newProgramme('Blank');
+    expect(world.state.vessels).toEqual([]);
+    expect(session.importText('not a save').ok).toBe(false);
+    expect(session.programme?.name).toBe('Blank');
+    const r = session.importText(text);
+    expect(r.ok).toBe(true);
+    expect(session.programme?.name).toBe('Exported');
+    expect(world.state).toEqual(before);
+  });
+});
+
+describe('game session: flights and the fleet', () => {
+  it('revert to launch restores every vessel and the statistics as they were at launch', () => {
+    const { world, session } = setup();
+    session.newProgramme('R');
+    world.state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+    session.launchRocket(STARTER_ROCKET);
+    const atLaunch = json(world.state);
+    expect(world.state.vessels).toHaveLength(2);
+    fly(world, 5);
+    session.terminate('v1');
+    expect(session.programme?.stats.vesselsTerminated).toBe(1);
+    expect(session.revertToLaunch()).toBe(true);
+    expect(world.state).toEqual(atLaunch);
+    expect(session.programme?.stats.vesselsTerminated).toBe(0);
+    expect(session.programme?.stats.flightsLaunched).toBe(1);
   });
 
   it('revert to builder removes the rocket, and recovery needs a landed vessel', () => {
     const { world, session } = setup();
+    session.newProgramme('B');
     session.launchRocket(STARTER_ROCKET);
     expect(session.canRecover).toBe(true);
     fly(world, 3);
@@ -44,49 +176,96 @@ describe('game session', () => {
     expect(session.recover()).toBe(false);
     expect(session.revertToBuilder()).toBe(true);
     expect(world.state.vessels).toEqual([]);
+    expect(session.programme?.stats.flightsLaunched).toBe(0);
   });
 
-  it('a second launch clears the old rocket off the pad', () => {
+  it('launching onto an occupied pad: recover or scrap what is there', () => {
     const { world, session } = setup();
+    session.newProgramme('Pad');
     session.launchRocket(STARTER_ROCKET);
+    session.leaveFlight();
+    expect(world.state.activeVesselId).toBeNull();
+    expect(session.padOccupants().map((v) => v.id)).toEqual(['v1']);
+    expect(session.clearPad('recover')).toBe(1);
+    expect(session.programme?.stats.vesselsRecovered).toBe(1);
     session.launchRocket(STARTER_ROCKET);
-    expect(world.state.vessels).toHaveLength(1);
-    expect(world.state.activeVesselId).toBe('v2');
+    session.leaveFlight();
+    expect(session.clearPad('scrap')).toBe(1);
+    expect(session.programme?.stats.vesselsTerminated).toBe(1);
+    session.launchRocket(STARTER_ROCKET);
+    expect(world.state.vessels.map((v) => v.id)).toEqual(['v3']);
   });
 
   it('recovering a landed rocket posts a memo and removes it', () => {
     const { world, session } = setup();
+    session.newProgramme('M');
     session.launchRocket(STARTER_ROCKET);
     session.observe();
     expect(session.recover()).toBe(true);
     expect(world.state.vessels).toEqual([]);
     expect(session.memo.value?.subject).toMatch(/Intern One/);
+    expect(session.memo.value?.lines[0]).toBe('Programme flight no. 1.');
+    expect(session.memo.value?.lines.at(-1)).toBe('Programme to date: 1 flight, 0 in orbit now, furthest body reached Brindle.');
   });
 
-  it('quicksave / quickload and continue round-trip the world', () => {
+  it('a new programme drops the old quicksave, and leaving a vessel cuts its throttle', () => {
     const { world, session, store } = setup();
+    session.newProgramme('Old');
     session.launchRocket(STARTER_ROCKET);
-    fly(world, 2);
-    expect(session.quicksave()).toMatch(/Quicksaved/);
-    const saved = JSON.parse(JSON.stringify(world.state));
-    fly(world, 2);
-    expect(session.quickload()).toMatch(/complete/);
-    expect(world.state).toEqual(saved);
-    expect(session.canRevertToLaunch).toBe(true);
-
-    // A fresh session (page reload) continues from the newest save.
-    const world2 = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
-    const again = new GameSession(world2, store);
-    expect(again.continueLabel).toMatch(/Quicksave/);
-    expect(again.continueGame()).toBe(true);
-    expect(world2.state).toEqual(saved);
-    expect(again.canRevertToLaunch).toBe(true);
+    session.quicksave();
+    expect(store.data.has(STORAGE_KEYS.quick)).toBe(true);
+    world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, throttleSet: 1 });
+    session.leaveFlight();
+    expect(world.state.vessels[0].throttle).toBe(0);
+    session.newProgramme('New');
+    expect(store.data.has(STORAGE_KEYS.quick)).toBe(false);
+    expect(session.quickload()).toBe('No quicksave on file.');
   });
 
-  it('quickload with nothing saved changes nothing', () => {
-    const { world, session } = setup();
-    expect(session.quickload()).toMatch(/No quicksave/);
+  it('leaving a stable vessel keeps it; leaving one in the air warns, and the world loses it', () => {
+    const { world, session, store } = setup();
+    session.newProgramme('L');
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.departure()).toMatchObject({ kind: 'safe', how: 'landed' });
+    fly(world, 3);
+    const d = session.departure();
+    expect(d.kind).toBe('doomed');
+    session.observe();
+    session.leaveFlight();
+    expect(session.canRevertToLaunch).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      session.onEvents(world.step(PHYSICS_DT, NEUTRAL_INPUT));
+      session.observe();
+    }
     expect(world.state.vessels).toEqual([]);
-    expect(session.continueGame()).toBe(false);
+    expect(session.programme?.stats.vesselsLost).toBe(1);
+    // The autosave is written after the world has removed it, so the loss is on file.
+    const auto = JSON.parse(store.data.get(STORAGE_KEYS.auto)!);
+    expect(auto.world.vessels).toEqual([]);
+    expect(auto.programme.stats.vesselsLost).toBe(1);
+    expect(auto.label).toMatch(/abandoned/);
+  });
+
+  it('fly, rename and terminate vessels from the tracking station', () => {
+    const { world, session } = setup();
+    session.newProgramme('T');
+    world.state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+    session.launchRocket(STARTER_ROCKET);
+    session.leaveFlight();
+    expect(session.rename('v1', '  Orbital Asset 1  ')).toBe(true);
+    expect(world.state.vessels[0].name).toBe('Orbital Asset 1');
+    expect(session.rename('v1', '   ')).toBe(false);
+    expect(session.fly('v1')).toMatchObject({ ok: true });
+    expect(world.state.activeVesselId).toBe('v1');
+    expect(session.record?.vesselId).toBe('v1');
+    expect(session.canRevertToLaunch).toBe(false);
+    expect(session.canRecoverVessel('v1')).toBe(false);
+    expect(session.canRecoverVessel('v2')).toBe(true);
+    expect(session.terminate('v1')).toBe(true);
+    expect(world.state.activeVesselId).toBeNull();
+    expect(session.fly('v1').ok).toBe(false);
+    expect(session.recoverById('v2')).toBe(true);
+    expect(world.state.vessels).toEqual([]);
+    expect(session.programme?.stats).toMatchObject({ vesselsTerminated: 1, vesselsRecovered: 1 });
   });
 });
