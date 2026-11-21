@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadFixture } from '../../app/fixtures';
 import { PART_CATALOGUE } from '../../data/parts';
 import { STARTER_ROCKET } from '../../data/starterRocket';
-import { HALDEN_SYSTEM } from '../../data/system';
+import { HALDEN_SYSTEM, LAUNCH_SITE_ANGLE } from '../../data/system';
 import { airDensity } from '../bodies/atmosphere';
 import { altitudeAt, bodyRotationAngle, heightAboveTerrain } from '../bodies/surface';
 import { noseDir, normalize, rotate, wrapAngle } from '../math/vec2';
@@ -13,6 +13,7 @@ import { vesselFromBlueprint } from '../vessel/fromBlueprint';
 import { engineMassFlow, stageStats, vesselMassProps } from '../vessel/massProps';
 import { createWorld } from '../world';
 import { burnEngines } from './propulsion';
+import { placeOnSurface } from '../vessel/surfacePlacement';
 import {
   VOID_SYSTEM,
   activeVessel,
@@ -457,6 +458,23 @@ describe('terrain contact', () => {
     world.spawnOnPad(STARTER_ROCKET);
     const events = world.step(PHYSICS_DT, input({ throttleSet: 1, stage: true }));
     expect(events).toContainEqual(expect.objectContaining({ type: 'situationChanged', from: 'landed', to: 'flight' }));
+  });
+});
+
+describe('lift-off away from the flat pad', () => {
+  it('a rocket standing on sloped ground lifts off once and climbs', () => {
+    const v = vesselFromBlueprint(STARTER_ROCKET, PART_CATALOGUE, 'v1');
+    placeOnSurface(v, HALDEN_SYSTEM, PART_CATALOGUE, 'brindle', LAUNCH_SITE_ANGLE + 0.1, 0);
+    const world = worldWith(HALDEN_SYSTEM, v);
+    const events: SimEvent[] = [];
+    events.push(...world.step(PHYSICS_DT, input({ throttleSet: 1, stage: true })));
+    const h0 = heightAboveTerrain(brindle, activeVessel(world)!.pos, world.state.ut);
+    for (let i = 0; i < 5 * 60; i++) events.push(...world.step(PHYSICS_DT, NEUTRAL_INPUT));
+    const changes = events.filter((e) => e.type === 'situationChanged');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ from: 'landed', to: 'flight' });
+    expect(events.some((e) => e.type === 'landed')).toBe(false);
+    expect(heightAboveTerrain(brindle, activeVessel(world)!.pos, world.state.ut)).toBeGreaterThan(h0 + 10);
   });
 });
 

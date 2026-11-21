@@ -90,7 +90,8 @@ export function splitAtDecoupler(
     throttle: v.throttle,
     sasMode: 'off',
     sasTarget: v.angle,
-    nextStage: v.nextStage + 1,
+    // fireNextStage has already advanced v.nextStage past the stage now firing.
+    nextStage: v.nextStage,
     rootPartId: decouplerId,
     parts: sepParts,
     orbit: null,

@@ -74,6 +74,7 @@ describe('staging the starter rocket', () => {
     expect(lower.parts.find((p) => p.id === 'decoupler')!.parentId).toBeNull();
     expect(upper.parts.find((p) => p.id === 'engine-u')!.active).toBe(true);
     expect(upper.nextStage).toBe(2);
+    expect(lower.nextStage).toBe(2);
 
     // Mass, momentum and centre of mass are all conserved by the split.
     const after = momentum(state.vessels);

@@ -46,6 +46,8 @@ interface Contact {
   depth: number;
   /** Corner speed relative to the ground (m/s). */
   speed: number;
+  /** Corner velocity relative to the ground along the local vertical (m/s; negative = into it). */
+  normalSpeed: number;
 }
 
 /** Distance from the centre of mass to the farthest part corner (m). */
@@ -77,7 +79,16 @@ function findContacts(
       if (height >= 0) continue;
       const vp = pointVelocity(v, r);
       const ground = surfaceVelocityAt(body, wp);
-      out.push({ partId: p.id, r, depth: -height, speed: Math.hypot(vp.x - ground.x, vp.y - ground.y) });
+      const rx = vp.x - ground.x;
+      const ry = vp.y - ground.y;
+      const rr = Math.hypot(wp.x, wp.y);
+      out.push({
+        partId: p.id,
+        r,
+        depth: -height,
+        speed: Math.hypot(rx, ry),
+        normalSpeed: (rx * wp.x + ry * wp.y) / rr,
+      });
     }
   }
   return out;
@@ -167,6 +178,11 @@ export function resolveTerrainContact(
     contacts = findContacts(v, mp, body, catalogue, ut);
     if (contacts.length === 0) return 'touching';
   }
+
+  // Only corners pressing into the ground hold the vessel up. One that is already leaving (a
+  // lift-off from sloped ground, where a bottom corner starts slightly buried) is left alone.
+  contacts = contacts.filter((c) => c.normalSpeed < 0);
+  if (contacts.length === 0) return 'touching';
 
   const speed = contacts.reduce((m, c) => Math.max(m, c.speed), 0);
   if (tiltFromVertical(v) <= LAND_MAX_TILT) {
