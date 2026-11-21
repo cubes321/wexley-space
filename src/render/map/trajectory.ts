@@ -155,12 +155,15 @@ export function patchMarkers(system: StarSystem, layout: PatchLayout): MapMarker
   const el = patch.elements;
   const markers: MapMarker[] = [];
   const radial = el.e === 1;
+  // Sitting exactly on an apsis, rounding can put it a whole period ahead: count that as now.
+  const period = isHyperbolic(el) ? Infinity : orbitPeriod(el, mu);
+  const snap = (dt: number): number => (Number.isFinite(period) && period - dt < period * 1e-9 ? 0 : dt);
   if (el.e >= MARKER_MIN_E && !radial) {
-    const tPe = t0 + timeToPeriapsis(el, mu, t0);
+    const tPe = t0 + snap(timeToPeriapsis(el, mu, t0));
     if (tPe >= t0 && tPe <= t1) markers.push(markerAt(system, layout, 'pe', tPe));
   }
   if (el.e >= MARKER_MIN_E && !isHyperbolic(el)) {
-    const tAp = t0 + timeToApoapsis(el, mu, t0);
+    const tAp = t0 + snap(timeToApoapsis(el, mu, t0));
     if (Number.isFinite(tAp) && tAp >= t0 && tAp <= t1) markers.push(markerAt(system, layout, 'ap', tAp));
   }
   if (patch.end !== 'none' && Number.isFinite(patch.endUt)) {

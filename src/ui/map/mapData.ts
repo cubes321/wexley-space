@@ -9,6 +9,7 @@ import {
   timeToApoapsis,
   timeToPeriapsis,
 } from '../../core/orbit';
+import { MARKER_MIN_E } from '../../render/map/trajectory';
 import { activeVesselOf, vesselStateNow } from '../../render/map/vessels';
 
 /**
@@ -85,11 +86,13 @@ export function computeMapInfo(state: WorldState, system: StarSystem, patches: T
   info.hyperbolic = hyper;
   info.eccentricity = el.e;
   info.peAltitude = periapsisRadius(el) - body.radius;
+  // On a (near) circular orbit the apsides are arbitrary points, so no time-to for them.
+  const round = el.e < MARKER_MIN_E;
   const tPe = timeToPeriapsis(el, body.mu, ut);
-  info.timeToPe = el.e === 1 || (hyper && tPe < 0) ? null : tPe;
+  info.timeToPe = round || el.e === 1 || (hyper && tPe < 0) ? null : tPe;
   if (!hyper) {
     info.apAltitude = apoapsisRadius(el) - body.radius;
-    info.timeToAp = timeToApoapsis(el, body.mu, ut);
+    info.timeToAp = round ? null : timeToApoapsis(el, body.mu, ut);
     info.period = orbitPeriod(el, body.mu);
   }
 

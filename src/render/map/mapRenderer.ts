@@ -28,6 +28,8 @@ const MIN_STAR_PX = 6;
 const COLLAPSE_PX = 14;
 /** Discs bigger than this are drawn as clipped polygons rather than Pixi circles. */
 const BIG_DISC_PX = 4000;
+/** Markers and vessel labels this close (px) to their body's centre are left out. */
+const HUDDLE_PX = 12;
 /** Lines are refined/clipped to the screen plus this margin. */
 const MARGIN = 64;
 
@@ -63,6 +65,8 @@ export interface MapFrameInput {
   focusId: string | null;
   /** Hovered marker index, drawn larger. */
   hoverMarker: number | null;
+  /** Screen rectangles labels must stay out of (the HTML panels). */
+  avoid?: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
 const LABEL_STYLE = new TextStyle({
@@ -78,41 +82,133 @@ const SMALL_STYLE = new TextStyle({
   dropShadow: { color: 0x000000, alpha: 0.8, blur: 2, distance: 0 },
 });
 
-/** Reuses Text objects between frames; text is re-rasterised only when it changes. */
+type Side = 'below' | 'above' | 'right' | 'left';
+
+interface LabelRequest {
+  key: string;
+  text: string;
+  /** The point the label belongs to (px). */
+  x: number;
+  y: number;
+  /** Distance from the point to the label (px). */
+  gap: number;
+  prefer: Side;
+  /** Higher is placed first and wins collisions. */
+  priority: number;
+  style: TextStyle;
+  colour: number;
+  alpha: number;
+}
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const SIDE_ORDER: Record<Side, Side[]> = {
+  below: ['below', 'right', 'above', 'left'],
+  above: ['above', 'right', 'below', 'left'],
+  right: ['right', 'below', 'above', 'left'],
+  left: ['left', 'below', 'above', 'right'],
+};
+
+/**
+ * Reuses Text objects between frames (text is re-rasterised only when it changes) and keeps
+ * labels from overlapping: each frame's requests are placed in priority order, trying the
+ * preferred side of their point first, then the others; a label that fits nowhere is hidden.
+ */
 class LabelPool {
   private texts = new Map<string, Text>();
-  private used = new Set<string>();
+  private requests: LabelRequest[] = [];
+  private obstacles: Box[] = [];
   constructor(private readonly layer: Container) {}
 
   begin(): void {
-    this.used.clear();
+    this.requests = [];
+    this.obstacles = [];
   }
 
-  put(key: string, text: string, x: number, y: number, opts: { style?: TextStyle; colour?: number; anchorX?: number; anchorY?: number; alpha?: number } = {}): void {
-    let t = this.texts.get(key);
-    if (!t) {
-      t = new Text({ text, style: opts.style ?? LABEL_STYLE });
-      this.texts.set(key, t);
-      this.layer.addChild(t);
-    }
-    if (t.text !== text) t.text = text;
-    const tint = opts.colour ?? INK;
-    if (t.tint !== tint) t.tint = tint;
-    t.anchor.set(opts.anchorX ?? 0.5, opts.anchorY ?? 0);
-    t.position.set(Math.round(x), Math.round(y));
-    t.alpha = opts.alpha ?? 1;
-    t.visible = true;
-    this.used.add(key);
+  /** Keep labels off an icon centred at (x, y), or off an explicit box. */
+  obstacle(x: number, y: number, r: number, box?: Box): void {
+    this.obstacles.push(box ?? { x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+  }
+
+  put(
+    key: string,
+    text: string,
+    x: number,
+    y: number,
+    opts: { style?: TextStyle; colour?: number; alpha?: number; prefer?: Side; gap?: number; priority?: number } = {},
+  ): void {
+    this.requests.push({
+      key,
+      text,
+      x,
+      y,
+      gap: opts.gap ?? 6,
+      prefer: opts.prefer ?? 'below',
+      priority: opts.priority ?? 0,
+      style: opts.style ?? LABEL_STYLE,
+      colour: opts.colour ?? INK,
+      alpha: opts.alpha ?? 1,
+    });
   }
 
   end(): void {
-    for (const [key, t] of this.texts) if (!this.used.has(key)) t.visible = false;
+    const used = new Set<string>();
+    const placed: Box[] = [...this.obstacles];
+    const sorted = [...this.requests].sort((a, b) => b.priority - a.priority);
+    for (const r of sorted) {
+      let t = this.texts.get(r.key);
+      if (!t) {
+        t = new Text({ text: r.text, style: r.style });
+        t.anchor.set(0, 0);
+        this.texts.set(r.key, t);
+        this.layer.addChild(t);
+      }
+      if (t.text !== r.text) t.text = r.text;
+      if (t.tint !== r.colour) t.tint = r.colour;
+      const w = t.width;
+      const h = t.height;
+      let box: Box | null = null;
+      for (const side of SIDE_ORDER[r.prefer]) {
+        const b = sideBox(side, r.x, r.y, r.gap, w, h);
+        if (!placed.some((p) => overlaps(p, b))) {
+          box = b;
+          break;
+        }
+      }
+      if (!box) continue;
+      placed.push(box);
+      t.position.set(Math.round(box.x0), Math.round(box.y0));
+      t.alpha = r.alpha;
+      t.visible = true;
+      used.add(r.key);
+    }
+    for (const [key, t] of this.texts) if (!used.has(key)) t.visible = false;
   }
 
   get count(): number {
     return this.texts.size;
   }
 }
+
+function sideBox(side: Side, x: number, y: number, gap: number, w: number, h: number): Box {
+  switch (side) {
+    case 'below':
+      return { x0: x - w / 2, y0: y + gap, x1: x + w / 2, y1: y + gap + h };
+    case 'above':
+      return { x0: x - w / 2, y0: y - gap - h, x1: x + w / 2, y1: y - gap };
+    case 'right':
+      return { x0: x + gap, y0: y - h / 2, x1: x + gap + w, y1: y + h / 2 };
+    case 'left':
+      return { x0: x - gap - w, y0: y - h / 2, x1: x - gap, y1: y + h / 2 };
+  }
+}
+
+const overlaps = (a: Box, b: Box): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 export class MapRenderer {
   readonly root = new Container();
@@ -137,6 +233,7 @@ export class MapRenderer {
     let points = 0;
     for (const g of [this.orbits, this.bodies, this.paths, this.marks, this.ships]) g.clear();
     this.labels.begin();
+    for (const a of input.avoid ?? []) this.labels.obstacle((a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2, 0, a);
 
     const screenOf = (bodyId: BodyId, p: Vec2 = { x: 0, y: 0 }): Vec2 => camera.project(system, bodyId, p, now);
     const centre = camera.centre;
@@ -158,7 +255,11 @@ export class MapRenderer {
       points += this.drawDisc(body, c, camera.ppm, rect, 1);
       const rPx = Math.max(body.radius * camera.ppm, body.parent ? MIN_BODY_PX : MIN_STAR_PX);
       if (onScreen(c, rect)) {
-        this.labels.put(`body:${body.id}`, body.name, c.x, c.y + Math.min(rPx, 4000) + 4);
+        if (rPx < 80) this.labels.obstacle(c.x, c.y, rPx);
+        this.labels.put(`body:${body.id}`, body.name, c.x, c.y, {
+          gap: Math.min(rPx, 4000) + 4,
+          priority: input.focusId === body.id ? 3 : 2,
+        });
         picks.push({ kind: 'body', id: body.id, x: c.x, y: c.y, r: Math.max(rPx, 10) });
       }
       if (input.focusId === body.id && rPx < 200) {
@@ -170,7 +271,10 @@ export class MapRenderer {
     if (trajectory) {
       for (const p of trajectory.patches) {
         const colour = PATCH_COLOURS[p.index % PATCH_COLOURS.length];
-        if (p.ghost) {
+        const prev = trajectory.patches.find((pp) => pp.index === p.index - 1);
+        const ghostVisible =
+          p.ghost && (!prev || Math.hypot(p.centre.x - prev.centre.x, p.centre.y - prev.centre.y) * camera.ppm >= COLLAPSE_PX);
+        if (ghostVisible) {
           // Where the body will be at the encounter.
           const body = system.bodies[p.bodyId];
           const gc = toScreen(camera, p.centre.x - centre.x, p.centre.y - centre.y);
@@ -184,9 +288,11 @@ export class MapRenderer {
           }
           if (onScreen(gc, rect)) {
             const rPx = Math.max(body.radius * camera.ppm, MIN_BODY_PX);
-            this.labels.put(`ghost:${p.index}`, `${body.name} at encounter`, gc.x, gc.y + Math.min(rPx, 4000) + 4, {
+            this.labels.put(`ghost:${p.index}`, `${body.name} at encounter`, gc.x, gc.y, {
+              gap: Math.min(rPx, 4000) + 4,
               colour,
               alpha: 0.85,
+              priority: 1,
             });
           }
         }
@@ -196,10 +302,14 @@ export class MapRenderer {
       trajectory.markers.forEach((m, i) => {
         const s = toScreen(camera, m.pos.x - centre.x, m.pos.y - centre.y);
         if (!onScreen(s, rect)) return;
+        // Zoomed far out, markers pile up on their body: leave the body readable instead.
+        const lay = trajectory.patches.find((pp) => pp.index === m.patchIndex);
+        if (lay && Math.hypot(m.pos.x - lay.centre.x, m.pos.y - lay.centre.y) * camera.ppm < HUDDLE_PX) return;
         const colour = markerColour(m, trajectory);
         this.drawMarker(m.kind, s, colour, input.hoverMarker === i);
         const label = markerLabel(m, system);
-        if (label) this.labels.put(`marker:${i}`, label, s.x, s.y - 9, { style: SMALL_STYLE, anchorY: 1, colour });
+        this.labels.obstacle(s.x, s.y - 3, 7);
+        if (label) this.labels.put(`marker:${i}`, label, s.x, s.y - 4, { style: SMALL_STYLE, colour, prefer: 'above', gap: 9, priority: 4 });
         picks.push({ kind: 'marker', id: `${m.kind}:${m.patchIndex}`, x: s.x, y: s.y, r: 10, marker: i });
       });
     }
@@ -212,8 +322,10 @@ export class MapRenderer {
       const s = screenOf(v.bodyId, v.pos);
       if (!onScreen(s, rect)) continue;
       this.drawVessel(s, v.angle, v.active);
-      if (v.active || input.focusId === v.id) {
-        this.labels.put(`vessel:${v.id}`, v.name, s.x + 10, s.y + 6, { anchorX: 0, colour: v.active ? ORANGE : INK });
+      this.labels.obstacle(s.x, s.y, v.active ? 7 : 5);
+      const huddled = system.bodies[v.bodyId] && Math.hypot(v.pos.x, v.pos.y) * camera.ppm < HUDDLE_PX;
+      if ((v.active || input.focusId === v.id) && !huddled) {
+        this.labels.put(`vessel:${v.id}`, v.name, s.x, s.y, { colour: v.active ? ORANGE : INK, prefer: 'right', gap: 10, priority: 5 });
       }
       picks.push({ kind: 'vessel', id: v.id, x: s.x, y: s.y, r: 10 });
     }

@@ -121,7 +121,9 @@ function markerTooltip(m: MapMarker, now: number, system: StarSystem, x: number,
       };
     }
     case 'impact':
-      return { x, y, colour, title: `Impact on ${body?.name ?? '?'}`, rows: [timeRow, speedRow, ['Note', 'datum estimate']] };
+      // Airless bodies: the patch ends at the terrain-clearance altitude (the highest terrain
+      // plus a margin), so this is "danger of impact from here on", not the exact touchdown.
+      return { x, y, colour, title: `Impact on ${body?.name ?? '?'}`, rows: [timeRow, altRow, speedRow] };
     case 'atmosphere':
       return { x, y, colour, title: 'Atmosphere entry', rows: [timeRow, altRow, speedRow] };
   }
@@ -144,6 +146,8 @@ export function createScene(): Scene {
   let focusListKey = '';
   let frameMs = 0;
   let firstFrame = true;
+  /** Screen boxes of the HTML panels, refreshed with the UI, so map labels stay clear of them. */
+  let panelBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
   const offs: (() => void)[] = [];
 
   const model: MapUiModel = {
@@ -264,6 +268,11 @@ export function createScene(): Scene {
     }));
     const legendKey = legend.map((l) => l.colour + l.label).join('|');
     if (legendKey !== model.legend.value.map((l) => l.colour + l.label).join('|')) model.legend.value = legend;
+    const origin = ctx.app.canvas.getBoundingClientRect();
+    panelBoxes = Array.from(mount.ui.querySelectorAll('.wx-panel:not(.wx-tip)')).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x0: r.left - origin.left, y0: r.top - origin.top, x1: r.right - origin.left, y1: r.bottom - origin.top };
+    });
     const m = hoverMarker !== null && layout ? layout.markers[hoverMarker] : undefined;
     model.tooltip.value = m && mouse ? markerTooltip(m, state.ut, ctx.system, mouse.x, mouse.y) : null;
   }
@@ -414,6 +423,7 @@ export function createScene(): Scene {
         vessels: icons,
         focusId: focus.id,
         hoverMarker,
+        avoid: panelBoxes,
       });
       const hit = mouse ? pickAt(mouse.x, mouse.y, ['marker']) : null;
       const nextHover = hit?.marker ?? null;
