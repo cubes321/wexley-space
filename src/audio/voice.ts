@@ -28,8 +28,8 @@ export interface FlightVoice {
  * what makes the announcer carry over a running engine; the compressor keeps the peaks from clipping.
  */
 const VOICE_BOOST = 3.2;
-/** Voice level relative to the master volume, after the boost and compressor. */
-const VOICE_GAIN = 1;
+/** Voice level relative to the master volume, after the boost and compressor (which adds its own make-up gain, about +7 dB; 0.85 keeps peaks under full scale at volume 1). */
+const VOICE_GAIN = 0.85;
 
 interface Clips {
   ctx: AudioContext;
