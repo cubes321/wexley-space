@@ -112,3 +112,10 @@ reason. (Changes are applied between waves, at the merge.)
   `AttachNode.size?`, `PartDef.landingLeg?` / `LandingLegSpec`, `TerrainDef.roughness?`,
   `BodyDef.kind?`, `BodyDef.rings?`; `PlanetRenderer` / `SkyRenderer` constructors take the
   `StarSystem`.
+- Wave 3 merge: `ManeuverNode.radial` is perpendicular to the velocity on the side away from
+  the body (not the pure radial direction). Scene list gained `'hub'` and `'tracking'`;
+  `Scene.flightInput` is optional (hub and tracking pass only warp to the world). Save format
+  is version 2 (programme save; version 1 migrates). `LandingLegSpec` filled in by S9; every
+  stack node has a `size`. `TerrainDetail` (in `src/core/bodies/surface.ts`) extends
+  `TerrainDef` with craters and terraces. Bodies with no terrain destroy a vessel that reaches
+  their datum radius. Open items: `docs/BACKLOG.md`.

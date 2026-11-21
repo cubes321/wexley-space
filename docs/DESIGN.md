@@ -105,7 +105,7 @@ take it to orbit and back.
 
 `W` throttle up, `S` throttle down, `Z` full, `X` cut, `A`/`D` rotate
 counter-clockwise/clockwise, `T` cycle SAS, `Space` stage, `,` `.` time warp, `M` map, mouse
-wheel zoom, `Esc` back. Ctrl/Alt combinations are left to the browser.
+wheel zoom, `[` `]` switch to a nearby vessel, `F5`/`F9` quicksave/quickload, `Esc` menu/back. Ctrl/Alt combinations are left to the browser.
 
 ## Roadmap
 
@@ -126,7 +126,7 @@ S5 world integration (rails, warp, SOI, saves, scene flow), S6 map view.
 Gate: in the browser, build a two-stage rocket, launch, reach orbit, check the map, warp,
 deorbit and land under parachute; and the scripted-flight test does the same headlessly.
 
-### Wave 3 — Milestone 2 "To the moons and beyond" (briefs: `docs/sessions/WAVE3.md`, `S7.md` ... `S11.md`)
+### Wave 3 — Milestone 2 "To the moons and beyond" (done, merged; open items in `docs/BACKLOG.md`)
 - S7 Manoeuvre nodes: place and drag nodes on the map, predicted post-burn patches, burn timer,
   hold-node SAS.
 - S8 Full star system: every body in the table, tuned; per-body terrain and atmosphere looks.

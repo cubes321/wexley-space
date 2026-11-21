@@ -70,7 +70,12 @@ Open a scene directly in a known state:
 /?scene=flight&fixture=orbit      second stage in an 80 km circular orbit
 /?scene=map&fixture=transfer      second stage on a transfer to the moon Pip
 &paused=1                         start with the world not stepping
+/?scene=flight&fixture=<body>-orbit   low orbit of any body (pip-orbit, bombast-orbit, ...)
+/?scene=flight&fixture=pip-landed     also ochre-landed, veil-landed
+/?scene=hub   /?scene=tracking        resume the saved programme at the hub / tracking station
 ```
+
+Fixture worlds never write to storage. The default URL opens the start screen.
 
 `window.__wex` in the console: `.state`, `.vessel` (active), `.scene`, `.step(n)`,
 `.loadFixture(name)`, `.goTo(scene)`, `.pause(true|false)`, `.ctx`.
