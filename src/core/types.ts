@@ -1,0 +1,430 @@
+/**
+ * Wexley Space Corporation — shared simulation contracts.
+ *
+ * FROZEN DURING A WAVE: parallel sessions must not edit this file. If you need a new type,
+ * declare it in your own folder; if you need a change here, request it in your final report.
+ * Conventions (units, frames, angles) are spelled out in docs/CONTRACTS.md.
+ *
+ * Units: SI (m, kg, s, N), radians. Angles are counter-clockwise positive. World +y is "up"
+ * on screen (renderers flip y for Pixi).
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Maths
+// ---------------------------------------------------------------------------------------------
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+/** Position and velocity, both relative to some parent body's non-rotating centred frame. */
+export interface StateVector {
+  pos: Vec2;
+  vel: Vec2;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Star system
+// ---------------------------------------------------------------------------------------------
+
+export type BodyId = string;
+
+/**
+ * A 2D Kepler orbit around a parent body.
+ * - `a`: semi-major axis in metres. Negative for hyperbolic orbits.
+ * - `e`: eccentricity (>= 0). e < 1 elliptic, e > 1 hyperbolic.
+ * - `argPe`: angle of periapsis measured CCW from the parent frame's +x axis.
+ * - `meanAnomalyAtEpoch`: mean anomaly at time `epoch` (hyperbolic mean anomaly when e > 1).
+ * - `dir`: +1 = counter-clockwise motion, -1 = clockwise.
+ */
+export interface OrbitElements {
+  a: number;
+  e: number;
+  argPe: number;
+  meanAnomalyAtEpoch: number;
+  epoch: number;
+  dir: 1 | -1;
+}
+
+export interface AtmosphereDef {
+  /** Hard cut-off altitude above sea level (m). No drag or pressure above this. */
+  height: number;
+  /** Exponential scale height (m). */
+  scaleHeight: number;
+  /** Sea-level density (kg/m^3). */
+  seaLevelDensity: number;
+  /** Sea-level pressure in atmospheres (home world = 1). Drives engine Isp/thrust interpolation. */
+  seaLevelPressure: number;
+  /** Sky colour at sea level, 0xRRGGBB. */
+  colour: number;
+}
+
+export interface TerrainDef {
+  /** Seed for the deterministic terrain noise. */
+  seed: number;
+  /** Maximum terrain height above the body's `radius` (m). Terrain is always in [0, maxHeight]. */
+  maxHeight: number;
+  /** Flattened pads, e.g. the launch site. Angles are body-fixed surface angles. */
+  flatSites: { surfaceAngle: number; halfWidth: number }[];
+  /** Ground colour, 0xRRGGBB. */
+  colour: number;
+}
+
+export interface BodyDef {
+  id: BodyId;
+  name: string;
+  /** null for the star. */
+  parent: BodyId | null;
+  /** Gravitational parameter GM (m^3/s^2). */
+  mu: number;
+  /** Sea-level / datum radius (m). */
+  radius: number;
+  /** Sphere-of-influence radius (m). Infinity for the star. */
+  soiRadius: number;
+  /** Orbit around `parent`; null for the star. */
+  orbit: OrbitElements | null;
+  /** Sidereal rotation period (s). Positive = CCW. 0 = does not rotate. */
+  rotationPeriod: number;
+  /** Rotation angle at ut = 0 (rad). */
+  rotationAtEpoch: number;
+  atmosphere: AtmosphereDef | null;
+  /** null for bodies with no solid surface (star, gas giants). */
+  terrain: TerrainDef | null;
+  /** Map/limb colour, 0xRRGGBB. */
+  colour: number;
+}
+
+export interface LaunchSite {
+  bodyId: BodyId;
+  /** Body-fixed surface angle (rad). */
+  surfaceAngle: number;
+  name: string;
+}
+
+export interface StarSystem {
+  rootId: BodyId;
+  bodies: Record<BodyId, BodyDef>;
+  launchSite: LaunchSite;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parts
+// ---------------------------------------------------------------------------------------------
+
+export type PartCategory =
+  | 'command'
+  | 'tank'
+  | 'engine'
+  | 'decoupler'
+  | 'structural'
+  | 'aero'
+  | 'landing'
+  | 'utility';
+
+export type Propellant = 'liquid' | 'solid';
+
+/** Propellant amounts in kg. */
+export type Resources = Partial<Record<Propellant, number>>;
+
+/**
+ * Stack attachment node. `pos` is in part-local metres: origin at the part's centre, +y towards
+ * the nose. Standard ids are 'top' and 'bottom'.
+ */
+export interface AttachNode {
+  id: string;
+  pos: Vec2;
+}
+
+/** One filled polygon of a part's picture, in part-local metres (+y towards the nose). */
+export interface ShapePoly {
+  /** Flat list x0, y0, x1, y1, ... */
+  points: number[];
+  /** 0xRRGGBB. */
+  fill: number;
+}
+
+export interface PartShape {
+  /** Drawn in order (first = back). */
+  polys: ShapePoly[];
+}
+
+export interface EngineSpec {
+  /** Vacuum thrust at full throttle (N). */
+  thrustVac: number;
+  /** Specific impulse in vacuum (s). */
+  ispVac: number;
+  /** Specific impulse at 1 atm (s). Thrust scales with Isp: thrust = thrustVac * isp / ispVac. */
+  ispSL: number;
+  /** Max gimbal deflection (rad). */
+  gimbal: number;
+  /** false for solid boosters: full thrust until empty. */
+  throttleable: boolean;
+  propellant: Propellant;
+}
+
+export interface DecouplerSpec {
+  /** Separation impulse applied between the two halves (N*s). */
+  ejectionImpulse: number;
+}
+
+export interface ParachuteSpec {
+  /** Drag area (Cd*A, m^2) when fully deployed. */
+  deployedCdA: number;
+  /** Above this air-relative speed (m/s) a deployed parachute is destroyed. */
+  maxSafeSpeed: number;
+}
+
+export interface ReactionWheelSpec {
+  /** Max torque (N*m). */
+  torque: number;
+}
+
+export interface PartDef {
+  id: string;
+  name: string;
+  description: string;
+  category: PartCategory;
+  /** Mass without propellant (kg). */
+  dryMass: number;
+  /** Bounding box in metres, centred on the part-local origin. */
+  size: { w: number; h: number };
+  /** Stack nodes. Parts with no stack nodes can only be attached radially. */
+  attachNodes: AttachNode[];
+  /** Can this part be stuck onto the side of another part? */
+  radialAttachable: boolean;
+  /** Can other parts be stuck onto this part's sides? */
+  acceptsRadial: boolean;
+  /** Propellant capacity (kg). */
+  resources: Resources;
+  /** Impact speed (m/s) above which terrain contact destroys the part. */
+  crashTolerance: number;
+  /** Drag area Cd*A (m^2) when stowed / in normal flight. */
+  cdA: number;
+  shape: PartShape;
+  engine?: EngineSpec;
+  decoupler?: DecouplerSpec;
+  parachute?: ParachuteSpec;
+  reactionWheel?: ReactionWheelSpec;
+}
+
+export type PartCatalogue = Record<string, PartDef>;
+
+// ---------------------------------------------------------------------------------------------
+// Blueprints (what the rocket builder produces)
+// ---------------------------------------------------------------------------------------------
+
+export type Attachment =
+  /** Child's `childNode` is joined to parent's `parentNode`. */
+  | { kind: 'stack'; parentNode: string; childNode: string }
+  /** Child sits on the parent's left or right side, `offsetY` metres above the parent's centre. */
+  | { kind: 'radial'; side: 'left' | 'right'; offsetY: number };
+
+export interface BlueprintPart {
+  /** Unique within the blueprint. */
+  id: string;
+  /** PartDef id. */
+  defId: string;
+  /** null for the root part (always a command part). */
+  parentId: string | null;
+  /** null for the root part. */
+  attach: Attachment | null;
+  /** Centre of the part in the vessel-local frame: root part centre is (0,0), +y towards the nose. */
+  pos: Vec2;
+  /** Drawn mirrored left-right (the right-hand copy of a symmetric pair). */
+  flip: boolean;
+  /**
+   * Stage in which this part activates: engines ignite, decouplers fire, parachutes deploy.
+   * Stages fire in ascending order, 0 first. -1 = never activated by staging.
+   */
+  stage: number;
+}
+
+export interface Blueprint {
+  version: 1;
+  name: string;
+  rootId: string;
+  parts: BlueprintPart[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Live vessels
+// ---------------------------------------------------------------------------------------------
+
+export type VesselId = string;
+
+/**
+ * - 'landed': fixed to the rotating surface.
+ * - 'flight': force-integrated every physics step.
+ * - 'rails':  coasting on a Kepler orbit, propagated analytically (time warp allowed).
+ */
+export type Situation = 'landed' | 'flight' | 'rails';
+
+export type SasMode = 'off' | 'hold' | 'prograde' | 'retrograde';
+
+export interface PartState {
+  /** Unique within the vessel (carried over from the blueprint). */
+  id: string;
+  defId: string;
+  /** Parent in the part tree; null for the vessel's root part. */
+  parentId: string | null;
+  /** Centre of the part in the vessel-local frame (same frame as BlueprintPart.pos). */
+  pos: Vec2;
+  flip: boolean;
+  stage: number;
+  /** Remaining propellant (kg). */
+  resources: Resources;
+  /** Engine ignited / parachute deployed. */
+  active: boolean;
+}
+
+export interface VesselState {
+  id: VesselId;
+  name: string;
+  /** Body whose sphere of influence the vessel is in. `pos` and `vel` are relative to it. */
+  parentBodyId: BodyId;
+  situation: Situation;
+  /** Centre of mass, in the parent body's non-rotating centred frame (m). */
+  pos: Vec2;
+  /** Velocity of the centre of mass in that frame (m/s). */
+  vel: Vec2;
+  /**
+   * Attitude (rad). The nose (vessel-local +y) points along world (-sin(angle), cos(angle)).
+   * angle = 0 means nose towards world +y. A vessel standing upright at world polar angle
+   * theta has angle = theta - PI/2.
+   */
+  angle: number;
+  /** Angular velocity (rad/s), CCW positive. */
+  angVel: number;
+  /** 0..1 */
+  throttle: number;
+  sasMode: SasMode;
+  /** Attitude held when sasMode is 'hold' (rad). */
+  sasTarget: number;
+  /** The next stage number that pressing "stage" will fire. */
+  nextStage: number;
+  rootPartId: string;
+  parts: PartState[];
+  /** Valid (non-null) whenever situation === 'rails'. */
+  orbit: OrbitElements | null;
+  /** Body-fixed surface angle while situation === 'landed', else null. */
+  landedSurfaceAngle: number | null;
+  /** Mission elapsed time start (ut at launch). */
+  launchUt: number;
+}
+
+export interface WorldState {
+  /** Universal time (s). */
+  ut: number;
+  vessels: VesselState[];
+  /** The vessel the player controls; null if none. */
+  activeVesselId: VesselId | null;
+  /** Index into WARP_RATES. */
+  warpIndex: number;
+  /** Monotonic counter used to mint vessel ids deterministically. */
+  nextVesselSeq: number;
+}
+
+/** Time-warp multipliers. Indices 0..3 are "physics warp" (more steps); the rest need rails. */
+export const WARP_RATES = [1, 2, 3, 4, 10, 50, 100, 1000, 10000, 100000] as const;
+/** Highest index of WARP_RATES that is allowed while any loaded vessel is force-integrated. */
+export const MAX_PHYSICS_WARP_INDEX = 3;
+/** Fixed physics step (s). */
+export const PHYSICS_DT = 1 / 60;
+/** Standard gravity used in the rocket equation (m/s^2). */
+export const G0 = 9.80665;
+
+// ---------------------------------------------------------------------------------------------
+// Input and events
+// ---------------------------------------------------------------------------------------------
+
+/** Player intent for one physics step. Applied to the active vessel. */
+export interface ControlInput {
+  /** -1..1. +1 = rotate counter-clockwise. */
+  rotate: number;
+  /** -1..1. Throttle change direction; the world applies THROTTLE_RATE per second. */
+  throttleRate: number;
+  /** If non-null, snap throttle to this value (0..1). */
+  throttleSet: number | null;
+  /** Edge-triggered: fire the next stage. */
+  stage: boolean;
+  /** Edge-triggered: cycle SAS off -> hold -> prograde -> retrograde -> off. */
+  sasCycle: boolean;
+  /** If non-null, set SAS mode directly. */
+  sasMode: SasMode | null;
+  /** Edge-triggered: change the warp index by this much (clamped by the world). */
+  warpStep: -1 | 0 | 1;
+}
+
+/** Throttle change per second when the throttle keys are held. */
+export const THROTTLE_RATE = 0.5;
+
+export const NEUTRAL_INPUT: Readonly<ControlInput> = Object.freeze({
+  rotate: 0,
+  throttleRate: 0,
+  throttleSet: null,
+  stage: false,
+  sasCycle: false,
+  sasMode: null,
+  warpStep: 0,
+});
+
+export type SimEvent =
+  | { type: 'staged'; ut: number; vesselId: VesselId; stage: number }
+  | { type: 'vesselSplit'; ut: number; vesselId: VesselId; newVesselId: VesselId }
+  | { type: 'partDestroyed'; ut: number; vesselId: VesselId; partId: string; defId: string }
+  | { type: 'engineFlameout'; ut: number; vesselId: VesselId; partId: string }
+  | { type: 'situationChanged'; ut: number; vesselId: VesselId; from: Situation; to: Situation }
+  | { type: 'soiChanged'; ut: number; vesselId: VesselId; from: BodyId; to: BodyId }
+  | { type: 'landed'; ut: number; vesselId: VesselId; bodyId: BodyId; speed: number }
+  | { type: 'crashed'; ut: number; vesselId: VesselId; bodyId: BodyId; speed: number }
+  | { type: 'vesselRemoved'; ut: number; vesselId: VesselId; reason: string }
+  | { type: 'warpChanged'; ut: number; warpIndex: number; reason: string };
+
+// ---------------------------------------------------------------------------------------------
+// The world
+// ---------------------------------------------------------------------------------------------
+
+export interface World {
+  readonly system: StarSystem;
+  readonly catalogue: PartCatalogue;
+  /** Plain serialisable data. May be replaced wholesale (fixtures, loading a save). */
+  state: WorldState;
+  /**
+   * Advance the simulation by `dt` seconds and return what happened. This is the ONLY way time
+   * moves. Deterministic: same state + same inputs = same result.
+   * Callers pass PHYSICS_DT while physics is running; larger dt is only valid when every
+   * vessel is landed or on rails (see src/app/loop.ts for how warp turns into step calls).
+   */
+  step(dt: number, input: ControlInput): SimEvent[];
+  /** Put a new vessel on the launch pad, make it the active vessel, and return its id. */
+  spawnOnPad(blueprint: Blueprint): VesselId;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Orbit prediction
+// ---------------------------------------------------------------------------------------------
+
+/** One conic segment of a predicted trajectory, within a single sphere of influence. */
+export interface TrajectoryPatch {
+  bodyId: BodyId;
+  elements: OrbitElements;
+  startUt: number;
+  /** Infinity for a closed orbit that never leaves. */
+  endUt: number;
+  /** Why the patch ends. */
+  end: 'none' | 'soiExit' | 'soiEnter' | 'impact' | 'atmosphere';
+  /** Body entered/returned to when end is 'soiEnter' or 'soiExit'. */
+  nextBodyId: BodyId | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saves
+// ---------------------------------------------------------------------------------------------
+
+export interface SaveGame {
+  version: 1;
+  /** Free-text label; the core never reads the clock. */
+  label: string;
+  world: WorldState;
+}

@@ -1,0 +1,10 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "wexley-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5173", "--strictPort"], "port": 5173 },
+    { "name": "wexley-s3", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5183", "--strictPort"], "port": 5183 },
+    { "name": "wexley-s4", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5184", "--strictPort"], "port": 5184 },
+    { "name": "wexley-s5", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5185", "--strictPort"], "port": 5185 },
+    { "name": "wexley-s6", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5186", "--strictPort"], "port": 5186 }
+  ]
+}

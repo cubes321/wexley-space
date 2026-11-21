@@ -1,0 +1,97 @@
+# Contracts and conventions
+
+The types are in `src/core/types.ts`. This file records the conventions the types cannot
+express, the shared rules, and file ownership. If two sessions disagree, this file wins; if this
+file is silent, ask in your final report rather than guessing silently.
+
+## Units and frames
+
+- SI everywhere: metres, kilograms, seconds, newtons, radians. JS numbers (64-bit).
+- Angles are counter-clockwise positive. World +y is up the screen.
+- `ut` is universal time in seconds, starting at 0.
+- Every body has a **non-rotating frame centred on it**. A vessel's `pos`/`vel` are in the frame
+  of `vessel.parentBodyId` (the body whose sphere of influence it is in).
+- A body's own `orbit` is around its `parent`. Bodies never leave their rails.
+- **Surface angle** = body-fixed polar angle. **World angle** = surface angle +
+  `bodyRotationAngle(body, ut)`. The air and ground co-rotate with the body:
+  `surfaceVelocityAt(body, pos)`.
+- **Altitude** is measured from the body's datum `radius` ("sea level"). Terrain height is
+  0..`terrain.maxHeight` above the datum.
+
+## Vessels
+
+- `vessel.pos` / `vessel.vel` describe the **centre of mass**.
+- `vessel.angle`: the nose (vessel-local +y) points along world `(-sin angle, cos angle)`
+  (`noseDir(angle)` in `src/core/math/vec2.ts`). Upright at world polar angle θ means
+  `angle = θ - π/2`.
+- Part positions (`PartState.pos`) are in the **vessel-local frame**: +y towards the nose. For a
+  freshly built vessel the root part's centre is (0,0); after a split the origin is arbitrary, so
+  always work relative to the centre of mass from `vesselMassProps(parts, catalogue).com`.
+- World position of a local point `p`: `vessel.pos + rotate(p - com, vessel.angle)`.
+- Parts are axis-aligned rectangles `size.w` × `size.h` centred on their `pos` (no per-part
+  rotation in Milestone 1).
+
+## Part-tree rules (the builder, the estimates and the sim must all agree)
+
+1. **Attachment** — `attachedPosition()` in `src/core/vessel/layout.ts`. Stack: child node lands
+   on parent node. Radial: child's box touches the parent's left/right side, `offsetY` above the
+   parent's centre. Radial parts are drawn for the left side; the right-hand copy has `flip: true`.
+2. **Root** — the root part is a command part and has `parentId: null`.
+3. **Staging** — stages fire in ascending order, 0 first. `vessel.nextStage` is the next to fire.
+   Firing stage n activates every part with `stage === n`: engines ignite (`active = true`),
+   parachutes deploy (`active = true`), decouplers fire.
+4. **Decouplers** — a firing decoupler detaches **itself and everything below it in the tree**
+   (its descendants) as a new vessel. The decoupler becomes that vessel's root (`parentId: null`).
+   New vessel ids are `` `v${state.nextVesselSeq++}` ``. Emit `vesselSplit`.
+5. **Fuel** — `fuelSourceIds()` in `src/core/vessel/massProps.ts`: a liquid engine drains every
+   part reachable through parent/child links without passing through a decoupler, splitting its
+   demand between them in proportion to what each holds. Solid motors burn only their own.
+6. **Engines** — `engineThrust`, `engineIsp`, `engineMassFlow` in `massProps.ts`. Thrust acts
+   along the nose direction from the engine part's position, deflected by gimbal.
+7. **Damage** — terrain contact faster than a part's `crashTolerance` destroys that part and its
+   descendants. Destroying the root part destroys the vessel (`crashed`).
+
+## The world
+
+- `World.step(dt, input)` is the only way time advances. `src/app/loop.ts` shows how wall-clock
+  time and warp become `step` calls: `PHYSICS_DT` steps (several per tick for 2x-4x), or one
+  large step per tick for rails warp (index > `MAX_PHYSICS_WARP_INDEX`).
+- `world.state` is plain JSON-serialisable data and may be replaced wholesale. Do not hold
+  references to vessels across frames; look them up by id.
+- Situations: `landed` (rides the surface), `flight` (integrated), `rails` (analytic Kepler orbit
+  in `vessel.orbit`). A vessel may go on rails only when: throttle is 0, it is above the
+  atmosphere, and above `terrainClearanceAltitude(body)`.
+
+## File ownership
+
+**Frozen (Session 0's; do not edit during a wave):**
+`package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `eslint.config.js`,
+`index.html`, `.claude/launch.json`, `CLAUDE.md`, `docs/**`,
+`src/core/types.ts`, `src/core/math/rng.ts`,
+`src/core/bodies/surface.ts`, `src/core/bodies/atmosphere.ts`,
+`src/core/vessel/massProps.ts`, `src/core/vessel/layout.ts`,
+`src/data/system.ts`, `src/data/starterRocket.ts`, `src/data/starterRocket.test.ts`,
+`src/app/**`, `src/input/**`, `src/ui/PlaceholderPanel.tsx`.
+
+**Wave 1**
+
+| Session | Owns |
+|---|---|
+| S1 Orbital mechanics | `src/core/orbit/**`, `src/core/math/**` (add files; keep `vec2.ts` exports working), new files in `src/core/bodies/` |
+| S2 Vessel and flight physics | `src/core/flight/**`, `src/core/world.ts`, `src/core/world.test.ts`, `src/core/vessel/**` except `massProps.ts` and `layout.ts` |
+| S3 Flight view and HUD | `src/scenes/flight/**`, `src/render/flight/**`, `src/render/camera.ts`, `src/ui/hud/**` |
+| S4 Rocket builder | `src/scenes/builder/**`, `src/ui/builder/**`, `src/data/parts/**`, `src/render/parts.ts` |
+
+**Wave 2**
+
+| Session | Owns |
+|---|---|
+| S5 World integration | `src/core/world.ts`, `src/core/save/**`, `src/core/flight/**`, `src/scenes/flight/**`, `src/app/**`, `tests/**`; may retune numbers in `src/data/parts/**` |
+| S6 Map view | `src/scenes/map/**`, `src/render/map/**`, `src/ui/map/**` |
+
+## Contract change log
+
+Record every change to `src/core/types.ts` or to a fixed function signature here, with the
+reason. (Changes are applied between waves, at the merge.)
+
+- Session 0: initial contracts.
