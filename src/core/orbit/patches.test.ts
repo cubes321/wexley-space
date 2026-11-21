@@ -213,7 +213,7 @@ describe('predictPatches', () => {
 
   it('a hyperbola around the star never ends', () => {
     const sv = { pos: { x: -5e9, y: 0 }, vel: { x: -1e5, y: 2e4 } };
-    const patches = predictPatches(sys, 'halden', sv, 0, 3);
+    const patches = predictPatches({ ...sys, bodies: { halden: sys.bodies.halden } }, 'halden', sv, 0, 3);
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ bodyId: 'halden', end: 'none', endUt: Infinity });
   });
