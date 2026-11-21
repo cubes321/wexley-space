@@ -39,6 +39,9 @@ interface Sector {
 /** Rim glow across the atmosphere: v = 0 at the ground, 1 at the top. */
 const rimProfile = (v: number): number => 0.85 * Math.pow(1 - v, 2.4);
 
+/** Created once and shared: scene exit destroys display objects, not textures. */
+let rimTexture: ReturnType<typeof gradientTexture> | null = null;
+
 export class PlanetRenderer {
   readonly container = new Container();
   private rim: StripMesh;
@@ -49,7 +52,8 @@ export class PlanetRenderer {
   samples = 0;
 
   constructor() {
-    this.rim = new StripMesh(gradientTexture(rimProfile));
+    rimTexture ??= gradientTexture(rimProfile);
+    this.rim = new StripMesh(rimTexture);
     this.pad = buildPad();
     this.container.addChild(this.rim.mesh, this.ground.mesh, this.edge, this.pad);
   }
