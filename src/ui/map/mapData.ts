@@ -1,15 +1,18 @@
-import type { BodyId, Situation, StarSystem, TrajectoryPatch, WorldState } from '../../core/types';
+import type { BodyId, PartCatalogue, Situation, StarSystem, TrajectoryPatch, WorldState } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
 import {
   apoapsisRadius,
   isHyperbolic,
+  nodeTiming,
   orbitPeriod,
   periapsisRadius,
+  type PlannedTrajectory,
   stateToElements,
+  vesselPropulsion,
   timeToApoapsis,
   timeToPeriapsis,
 } from '../../core/orbit';
-import { MARKER_MIN_E } from '../../render/map/trajectory';
+import { type MapMarker, MARKER_MIN_E } from '../../render/map/trajectory';
 import { activeVesselOf, vesselStateNow } from '../../render/map/vessels';
 
 /**
@@ -40,6 +43,90 @@ export interface MapInfo {
   nextSoi: { kind: 'enter' | 'exit'; bodyName: string; timeTo: number } | null;
   /** Where the prediction ends, if it ends at the ground or the air. */
   trajectoryEnd: { kind: 'impact' | 'atmosphere'; bodyName: string; timeTo: number } | null;
+}
+
+/** The map's manoeuvre-node panel (S7). */
+export interface NodePanelData {
+  id: string;
+  /** 1-based position among the vessel's nodes, and how many there are. */
+  number: number;
+  count: number;
+  deltaV: number;
+  prograde: number;
+  radial: number;
+  /** Seconds until the node (negative once passed). */
+  timeToNode: number;
+  /** Estimated full-throttle burn time (s); null with no working engine. */
+  burnTime: number | null;
+  /** Seconds until the burn should start: half the burn time before the node. */
+  startBurnIn: number;
+  /** The node cannot be reached (the trajectory ends first, or it is out of order). */
+  unreachable: boolean;
+  /** The orbit right after the burn. */
+  result: {
+    bodyName: string;
+    /** null on an escape trajectory. */
+    apAltitude: number | null;
+    peAltitude: number;
+    /** What ends the first post-burn patch, if anything. */
+    next: { kind: 'enter' | 'exit' | 'impact' | 'atmosphere'; bodyName: string; timeTo: number } | null;
+  } | null;
+  /** Closest approach to the focused body when there is no encounter with it. */
+  closest: { bodyName: string; distance: number; timeTo: number } | null;
+}
+
+/**
+ * The node panel for the active vessel's node `selectedId` (or its first node), from the
+ * planned prediction. null when the vessel has no nodes.
+ */
+export function computeNodePanel(
+  state: WorldState,
+  system: StarSystem,
+  catalogue: PartCatalogue,
+  plan: PlannedTrajectory | null,
+  selectedId: string | null,
+  closest: MapMarker | null,
+): NodePanelData | null {
+  const v = activeVesselOf(state);
+  const nodes = v?.nodes ?? [];
+  if (!v || nodes.length === 0) return null;
+  const i = Math.max(0, nodes.findIndex((n) => n.id === selectedId));
+  const node = nodes[i];
+  const timing = nodeTiming(node, vesselPropulsion(v, catalogue));
+  const after = plan?.after.find((a) => a.node.id === node.id) ?? null;
+  let result: NodePanelData['result'] = null;
+  if (after && after.patches.length > 0) {
+    const p = after.patches[0];
+    const body = system.bodies[p.bodyId];
+    const el = p.elements;
+    const nextName = (id: string | null) => (id ? (system.bodies[id]?.name ?? id) : (body?.name ?? p.bodyId));
+    let next: NonNullable<NodePanelData['result']>['next'] = null;
+    if (p.end === 'soiEnter' || p.end === 'soiExit') next = { kind: p.end === 'soiEnter' ? 'enter' : 'exit', bodyName: nextName(p.nextBodyId), timeTo: p.endUt - state.ut };
+    else if (p.end === 'impact' || p.end === 'atmosphere') next = { kind: p.end, bodyName: nextName(null), timeTo: p.endUt - state.ut };
+    result = {
+      bodyName: body?.name ?? p.bodyId,
+      apAltitude: isHyperbolic(el) ? null : apoapsisRadius(el) - (body?.radius ?? 0),
+      peAltitude: periapsisRadius(el) - (body?.radius ?? 0),
+      next,
+    };
+  }
+  return {
+    id: node.id,
+    number: i + 1,
+    count: nodes.length,
+    deltaV: timing.deltaV,
+    prograde: node.prograde,
+    radial: node.radial,
+    timeToNode: node.ut - state.ut,
+    burnTime: timing.burnTime,
+    startBurnIn: timing.burnStartUt - state.ut,
+    unreachable: !!plan && plan.unreachable.includes(node.id),
+    result,
+    closest:
+      closest && closest.kind === 'closest' && closest.nextBodyId && i === nodes.length - 1
+        ? { bodyName: system.bodies[closest.nextBodyId]?.name ?? closest.nextBodyId, distance: closest.radius, timeTo: closest.ut - state.ut }
+        : null,
+  };
 }
 
 export function computeMapInfo(state: WorldState, system: StarSystem, patches: TrajectoryPatch[] | null): MapInfo {

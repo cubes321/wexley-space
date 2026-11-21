@@ -28,5 +28,20 @@ export const MAP_CSS = `
 .wx-map .wx-map-keys { position: absolute; bottom: 12px; left: 12px; padding: 6px 10px; font-size: 11px; color: var(--wx-dim); border-top-width: 1px; }
 .wx-map .wx-map-keys b { color: var(--wx-ink); font-weight: 600; }
 .wx-map .wx-note { color: var(--wx-dim); font-size: 11px; font-style: italic; margin-top: 6px; }
+.wx-map .wx-map-node { position: absolute; bottom: 12px; right: 12px; width: 262px; padding: 10px 12px; border-top-color: #7f9cff; }
+.wx-map .wx-map-node .wx-title { color: #7f9cff; margin-bottom: 0; }
+.wx-map .wx-node-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.wx-map .wx-map-node .wx-row { align-items: center; }
+.wx-map .wx-map-node .wx-row .wx-label { flex: 1; }
+.wx-map .wx-map-node .wx-row .wx-value { min-width: 78px; text-align: right; }
+.wx-map .wx-nudge { display: inline-flex; gap: 2px; }
+.wx-map .wx-nudge button, .wx-map .wx-node-delete {
+  font: 600 12px/1 system-ui, sans-serif; color: var(--wx-ink); cursor: pointer;
+  background: rgba(255,255,255,0.06); border: 1px solid var(--wx-edge); border-radius: 3px;
+}
+.wx-map .wx-nudge button { width: 20px; height: 18px; padding: 0; }
+.wx-map .wx-nudge button:hover, .wx-map .wx-node-delete:hover { background: rgba(127,156,255,0.25); border-color: #7f9cff; }
+.wx-map .wx-node-delete { margin-top: 8px; width: 100%; padding: 5px 0; }
+.wx-map .wx-map-node-empty { width: 220px; }
 @media (max-width: 900px) { .wx-map .wx-map-keys, .wx-map .wx-map-focus { display: none; } }
 `;

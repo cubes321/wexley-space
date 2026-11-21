@@ -13,6 +13,7 @@ import type {
 } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
 import { fuelSourceIds, getPartDef, vesselMassProps } from '../../core/vessel/massProps';
+import { nodeBurnVector, nodeTiming, vesselPropulsion } from '../../core/orbit';
 
 /**
  * Everything the flight HUD shows, derived from the world state in one pure function so it can
@@ -68,6 +69,41 @@ export interface HudData {
   propellant: PropellantRow[];
   /** Which velocity the attitude dial's prograde marker uses. */
   velocityFrame: VelocityFrame;
+  /** The next manoeuvre node, if any (S7). */
+  node: HudNode | null;
+}
+
+/** The next manoeuvre node as the HUD shows it. */
+export interface HudNode {
+  /** Delta-v still to burn (m/s). */
+  deltaV: number;
+  /** Seconds until the node (negative once past). */
+  timeToNode: number;
+  /** Estimated full-throttle burn time (s); null with no working engine. */
+  burnTime: number | null;
+  /** Seconds until the burn should start (half the burn before the node). */
+  timeToBurnStart: number;
+  /**
+   * Burn direction relative to radial out (rad, counter-clockwise). The attitude dial adds it to
+   * its radial-out angle, so the marker needs no extra input from the flight scene.
+   */
+  fromRadialOut: number | null;
+}
+
+/** The node readout for a vessel at time `ut`, or null without a node. */
+export function hudNode(v: VesselState, body: BodyDef, catalogue: PartCatalogue, ut: number): HudNode | null {
+  const node = v.nodes?.[0];
+  if (!node) return null;
+  const t = nodeTiming(node, vesselPropulsion(v, catalogue));
+  const b = nodeBurnVector({ pos: v.pos, vel: v.vel }, body.mu, ut, node);
+  const hasDir = Math.hypot(b.x, b.y) > 1e-9 && Math.hypot(v.pos.x, v.pos.y) > 0;
+  return {
+    deltaV: t.deltaV,
+    timeToNode: node.ut - ut,
+    burnTime: t.burnTime,
+    timeToBurnStart: t.burnStartUt - ut,
+    fromRadialOut: hasDir ? Math.atan2(b.y, b.x) - Math.atan2(v.pos.y, v.pos.x) : null,
+  };
 }
 
 export function activeVessel(state: WorldState): VesselState | null {
@@ -148,6 +184,7 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
     stages: stageRows(v, catalogue),
     propellant: propellantRows(v, catalogue),
     velocityFrame: velocityFrameFor(body, altitude),
+    node: hudNode(v, body, catalogue, state.ut),
   };
 }
 

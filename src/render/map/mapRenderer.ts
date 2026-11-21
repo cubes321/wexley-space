@@ -3,8 +3,19 @@ import type { BodyDef, BodyId, StarSystem, Vec2 } from '../../core/types';
 import { apoapsisRadius, isHyperbolic } from '../../core/orbit';
 import { formatDistance } from '../../ui/hud/format';
 import { formatDuration } from '../../ui/map/format';
-import { circlePolygon, circleRuns, type Rect, viewRect } from './geometry';
+import { circlePolygon, circleRuns, dashRuns, type Rect, viewRect } from './geometry';
 import { type MapCamera, toScreen } from './mapCamera';
+import {
+  HANDLE_KINDS,
+  type HandleKind,
+  handleDirection,
+  handlePosition,
+  NODE_COLOUR,
+  NODE_PATCH_COLOURS,
+  type PlanLayout,
+  PROGRADE_COLOUR,
+  RADIAL_COLOUR,
+} from './nodes';
 import {
   bodyOrbitPolyline,
   type MapMarker,
@@ -54,21 +65,59 @@ export interface MapVesselIcon {
 }
 
 export interface PickTarget {
-  kind: 'body' | 'vessel' | 'marker';
+  kind: 'body' | 'vessel' | 'marker' | 'node' | 'handle';
+  /** Body / vessel / node id; for a marker `kind:patch`; for a handle the node id. */
   id: string;
   x: number;
   y: number;
   /** Pick radius (px). */
   r: number;
-  /** Index into the trajectory's markers when kind === 'marker'. */
+  /** Index into `markerList(...)` when kind === 'marker'. */
   marker?: number;
+  /** Which handle when kind === 'handle'. */
+  handle?: HandleKind;
+}
+
+/** A marker to draw, with the palette of the trajectory it belongs to. */
+export interface MarkerEntry {
+  marker: MapMarker;
+  palette: readonly number[];
+  planned: boolean;
+}
+
+/**
+ * Every marker the map draws, in pick order: the current trajectory's, then each node's
+ * trajectory's, then the closest approach. Marker indices (hover, picks) index this list.
+ */
+export function markerList(trajectory: TrajectoryLayout | null, plan: PlanLayout | null, closest: MapMarker | null): MarkerEntry[] {
+  const out: MarkerEntry[] = [];
+  for (const m of trajectory?.markers ?? []) out.push({ marker: m, palette: PATCH_COLOURS, planned: false });
+  for (const n of plan?.nodes ?? []) for (const m of n.layout.markers) out.push({ marker: m, palette: NODE_PATCH_COLOURS, planned: true });
+  if (closest) out.push({ marker: closest, palette: NODE_PATCH_COLOURS, planned: true });
+  return out;
+}
+
+/** What the scene tells the renderer about manoeuvre nodes (S7). */
+export interface MapNodesInput {
+  plan: PlanLayout;
+  closest: MapMarker | null;
+  selectedId: string | null;
+  /** The handle being dragged and how far it is pulled (px). */
+  pulling: { kind: HandleKind; pull: number } | null;
+  hoverHandle: HandleKind | null;
+  hoverNodeId: string | null;
+  /** Where a click would add a node (screen px), or null. */
+  addHint: Vec2 | null;
 }
 
 export interface MapFrameInput {
   system: StarSystem;
   now: number;
   camera: MapCamera;
+  /** The current trajectory (up to the first node when there are nodes). */
   trajectory: TrajectoryLayout | null;
+  /** Manoeuvre nodes and their planned trajectories; null when there are none. */
+  nodes?: MapNodesInput | null;
   vessels: MapVesselIcon[];
   /** Body or vessel id in focus (gets a subtle ring). */
   focusId: string | null;
@@ -288,52 +337,46 @@ export class MapRenderer {
     }
 
     // --- Trajectory ---------------------------------------------------------------------------
-    if (trajectory) {
-      for (const p of trajectory.patches) {
-        const colour = PATCH_COLOURS[p.index % PATCH_COLOURS.length];
-        const prev = trajectory.patches.find((pp) => pp.index === p.index - 1);
-        const ghostVisible =
-          p.ghost && (!prev || Math.hypot(p.centre.x - prev.centre.x, p.centre.y - prev.centre.y) * camera.ppm >= COLLAPSE_PX);
-        if (ghostVisible) {
-          // Where the body will be at the encounter.
-          const body = system.bodies[p.bodyId];
-          const gc = toScreen(camera, p.centre.x - centre.x, p.centre.y - centre.y);
-          points += this.drawDisc(body, gc, camera.ppm, rect, 0.35);
-          if (Number.isFinite(body.soiRadius)) {
-            points += strokeRuns(this.paths, circleRuns(gc.x, gc.y, body.soiRadius * camera.ppm, rect), {
-              width: 1,
-              color: colour,
-              alpha: 0.35,
-            });
-          }
-          if (onScreen(gc, rect)) {
-            const rPx = Math.max(body.radius * camera.ppm, MIN_BODY_PX);
-            this.labels.put(`ghost:${p.index}`, `${body.name} at encounter`, gc.x, gc.y, {
-              gap: Math.min(rPx, 4000) + 4,
-              colour,
-              alpha: 0.85,
-              priority: 1,
-            });
-          }
-        }
-        const runs = patchPolyline(p, camera, centre, rect);
-        points += strokeRuns(this.paths, runs, { width: 2, color: colour, alpha: 0.95 });
-      }
-      trajectory.markers.forEach((m, i) => {
-        const s = toScreen(camera, m.pos.x - centre.x, m.pos.y - centre.y);
-        if (!onScreen(s, rect)) return;
-        // Zoomed far out, a whole patch shrinks onto its body and its markers pile up there:
-        // leave the body readable instead.
-        const lay = trajectory.patches.find((pp) => pp.index === m.patchIndex);
-        if (lay && patchExtent(system, lay) * camera.ppm < HUDDLE_PX) return;
-        const colour = markerColour(m, trajectory);
-        this.drawMarker(m.kind, s, colour, input.hoverMarker === i);
-        const label = markerLabel(m, system, now);
-        this.labels.obstacle(s.x, s.y - 3, 6);
-        if (label) this.labels.put(`marker:${i}`, label, s.x, s.y - 3, { style: SMALL_STYLE, colour, prefer: 'above', gap: 10, priority: 5 });
-        picks.push({ kind: 'marker', id: `${m.kind}:${m.patchIndex}`, x: s.x, y: s.y, r: 10, marker: i });
-      });
+    const nodes = input.nodes ?? null;
+    if (trajectory) points += this.drawTrajectory(system, trajectory, camera, centre, rect, PATCH_COLOURS, false, 'now');
+    for (const n of nodes?.plan.nodes ?? []) {
+      points += this.drawTrajectory(system, n.layout, camera, centre, rect, NODE_PATCH_COLOURS, true, n.node.id);
     }
+    const layoutOf = (e: MarkerEntry): TrajectoryLayout | null => {
+      if (!e.planned) return trajectory;
+      return nodes?.plan.nodes.find((n) => n.layout.markers.includes(e.marker))?.layout ?? null;
+    };
+    markerList(trajectory, nodes?.plan ?? null, nodes?.closest ?? null).forEach((e, i) => {
+      const m = e.marker;
+      const s = toScreen(camera, m.pos.x - centre.x, m.pos.y - centre.y);
+      if (!onScreen(s, rect)) return;
+      // Zoomed far out, a whole patch shrinks onto its body and its markers pile up there:
+      // leave the body readable instead.
+      const lay = layoutOf(e)?.patches.find((pp) => pp.index === m.patchIndex);
+      if (lay && patchExtent(system, lay) * camera.ppm < HUDDLE_PX) return;
+      const colour = markerColour(m, e.palette);
+      if (m.kind === 'closest' && m.targetPos) {
+        // Where the target is at that moment, joined to the vessel's point by a dotted line.
+        const body = system.bodies[m.nextBodyId ?? ''];
+        const ts = toScreen(camera, m.targetPos.x - centre.x, m.targetPos.y - centre.y);
+        if (body) points += this.drawDisc(body, ts, camera.ppm, rect, 0.3);
+        points += strokeRuns(this.marks, dashRuns([[s, ts]], 3, 4), { width: 1.25, color: colour, alpha: 0.8 });
+      }
+      this.drawMarker(m.kind, s, colour, input.hoverMarker === i);
+      const label = markerLabel(m, system, now);
+      this.labels.obstacle(s.x, s.y - 3, 6);
+      if (label) {
+        this.labels.put(`marker:${e.planned ? 'p' : 'c'}:${i}`, label, s.x, s.y - 3, {
+          style: SMALL_STYLE,
+          colour,
+          prefer: 'above',
+          gap: 10,
+          priority: e.planned ? 6 : 5,
+        });
+      }
+      picks.push({ kind: 'marker', id: `${m.kind}:${m.patchIndex}`, x: s.x, y: s.y, r: 10, marker: i });
+    });
+    if (nodes) this.drawNodes(nodes, camera, centre, rect, picks);
 
     // --- Vessels --------------------------------------------------------------------------------
     // Inactive first so the active one is on top.
@@ -354,6 +397,122 @@ export class MapRenderer {
     this.labels.end();
     this.lastPointCount = points;
     return picks;
+  }
+
+  /**
+   * One laid-out trajectory: its patches (dashed for a planned one) and the ghost bodies at its
+   * encounters. Returns points used.
+   */
+  private drawTrajectory(
+    system: StarSystem,
+    trajectory: TrajectoryLayout,
+    camera: MapCamera,
+    centre: Vec2,
+    rect: Rect,
+    palette: readonly number[],
+    dashed: boolean,
+    key: string,
+  ): number {
+    let points = 0;
+    for (const p of trajectory.patches) {
+      const colour = palette[p.index % palette.length];
+      const prev = trajectory.patches.find((pp) => pp.index === p.index - 1);
+      const ghostVisible =
+        p.ghost && !!prev && Math.hypot(p.centre.x - prev.centre.x, p.centre.y - prev.centre.y) * camera.ppm >= COLLAPSE_PX;
+      if (ghostVisible || (p.ghost && !prev && !dashed)) {
+        // Where the body will be at the encounter.
+        const body = system.bodies[p.bodyId];
+        const gc = toScreen(camera, p.centre.x - centre.x, p.centre.y - centre.y);
+        points += this.drawDisc(body, gc, camera.ppm, rect, dashed ? 0.25 : 0.35);
+        if (Number.isFinite(body.soiRadius)) {
+          points += strokeRuns(this.paths, circleRuns(gc.x, gc.y, body.soiRadius * camera.ppm, rect), {
+            width: 1,
+            color: colour,
+            alpha: 0.35,
+          });
+        }
+        if (onScreen(gc, rect)) {
+          const rPx = Math.max(body.radius * camera.ppm, MIN_BODY_PX);
+          this.labels.put(`ghost:${key}:${p.index}`, `${body.name} at encounter`, gc.x, gc.y, {
+            gap: Math.min(rPx, 4000) + 4,
+            colour,
+            alpha: 0.85,
+            priority: 1,
+          });
+        }
+      }
+      const runs = patchPolyline(p, camera, centre, rect);
+      points += strokeRuns(this.paths, dashed ? dashRuns(runs, 10, 7) : runs, {
+        width: 2,
+        color: colour,
+        alpha: dashed ? 1 : 0.95,
+      });
+    }
+    return points;
+  }
+
+  /** Node icons; the selected node gets its four handles. */
+  private drawNodes(input: MapNodesInput, camera: MapCamera, centre: Vec2, rect: Rect, picks: PickTarget[]): void {
+    const g = this.marks;
+    if (input.addHint) {
+      const { x, y } = input.addHint;
+      g.circle(x, y, 6).fill({ color: 0x1d2028, alpha: 0.6 }).stroke({ width: 1.5, color: NODE_COLOUR, alpha: 0.9 });
+      g.moveTo(x - 3, y).lineTo(x + 3, y).moveTo(x, y - 3).lineTo(x, y + 3).stroke({ width: 1.5, color: NODE_COLOUR });
+    }
+    for (const n of input.plan.nodes) {
+      const s = toScreen(camera, n.pos.x - centre.x, n.pos.y - centre.y);
+      if (!onScreen(s, rect)) continue;
+      const selected = n.node.id === input.selectedId;
+      const hover = n.node.id === input.hoverNodeId;
+      if (selected) {
+        for (const kind of HANDLE_KINDS) {
+          const dir = handleDirection(n, kind);
+          const pull = input.pulling?.kind === kind ? input.pulling.pull : 0;
+          const h = handlePosition(s, dir, pull);
+          const colour = kind === 'prograde' || kind === 'retrograde' ? PROGRADE_COLOUR : RADIAL_COLOUR;
+          g.moveTo(s.x + dir.x * 9, s.y + dir.y * 9).lineTo(h.x - dir.x * 7, h.y - dir.y * 7).stroke({
+            width: 1.25,
+            color: colour,
+            alpha: 0.6,
+          });
+          this.drawHandle(kind, h, colour, input.hoverHandle === kind || input.pulling?.kind === kind);
+          picks.push({ kind: 'handle', id: n.node.id, handle: kind, x: h.x, y: h.y, r: 10 });
+          this.labels.obstacle(h.x, h.y, 8);
+        }
+      }
+      const r = selected ? 7.5 : hover ? 7 : 6;
+      g.circle(s.x, s.y, r + 2.5).fill({ color: 0x1d2028, alpha: 0.75 });
+      g.circle(s.x, s.y, r).fill({ color: NODE_COLOUR }).stroke({ width: 1.5, color: selected ? 0xffffff : 0x1d2028 });
+      g.circle(s.x, s.y, 2).fill({ color: 0x1d2028 });
+      this.labels.obstacle(s.x, s.y, r + 2);
+      const dv = Math.hypot(n.node.prograde, n.node.radial);
+      this.labels.put(`node:${n.node.id}`, `Δv ${dv < 1000 ? dv.toFixed(1) : Math.round(dv).toLocaleString('en-GB')} m/s`, s.x, s.y, {
+        style: SMALL_STYLE,
+        colour: NODE_COLOUR,
+        prefer: 'below',
+        gap: selected ? 12 : 9,
+        priority: selected ? 7 : 4,
+      });
+      picks.push({ kind: 'node', id: n.node.id, x: s.x, y: s.y, r: 10 });
+    }
+  }
+
+  private drawHandle(kind: HandleKind, s: Vec2, colour: number, hot: boolean): void {
+    const g = this.marks;
+    const r = hot ? 8.5 : 7;
+    g.circle(s.x, s.y, r).fill({ color: 0x1d2028, alpha: 0.85 }).stroke({ width: 2, color: colour });
+    const k = r * 0.55;
+    switch (kind) {
+      case 'prograde':
+      case 'radialOut':
+        g.circle(s.x, s.y, 2.2).fill({ color: colour });
+        break;
+      case 'retrograde':
+      case 'radialIn':
+        g.moveTo(s.x - k, s.y - k).lineTo(s.x + k, s.y + k).moveTo(s.x + k, s.y - k).lineTo(s.x - k, s.y + k);
+        g.stroke({ width: 1.75, color: colour });
+        break;
+    }
   }
 
   /** A body disc (with its atmosphere as a soft ring), small or huge. Returns points used. */
@@ -402,6 +561,14 @@ export class MapRenderer {
         g.poly([s.x, s.y - d, s.x + d, s.y, s.x, s.y + d, s.x - d, s.y], true)
           .fill({ color: 0x1d2028, alpha: 0.8 })
           .stroke({ width: 2, color: AIR });
+        break;
+      }
+      case 'closest': {
+        // Two facing chevrons: "this close".
+        const d = 5 * k;
+        g.moveTo(s.x - d * 1.6, s.y - d).lineTo(s.x - d * 0.5, s.y).lineTo(s.x - d * 1.6, s.y + d);
+        g.moveTo(s.x + d * 1.6, s.y - d).lineTo(s.x + d * 0.5, s.y).lineTo(s.x + d * 1.6, s.y + d);
+        g.stroke({ width: 2, color: colour });
         break;
       }
     }
@@ -484,14 +651,13 @@ function fillDisc(g: Graphics, c: Vec2, rPx: number, rect: Rect, color: number, 
   return poly.length;
 }
 
-function markerColour(m: MapMarker, t: TrajectoryLayout): number {
+/** A marker's colour, from the palette of the trajectory it is on. */
+export function markerColour(m: MapMarker, palette: readonly number[] = PATCH_COLOURS): number {
   if (m.kind === 'impact') return IMPACT;
   if (m.kind === 'atmosphere') return AIR;
-  if (m.kind === 'soiEnter' || m.kind === 'soiExit') {
-    return PATCH_COLOURS[(m.patchIndex + 1) % PATCH_COLOURS.length];
-  }
-  const p = t.patches.find((pp) => pp.index === m.patchIndex);
-  return PATCH_COLOURS[(p?.index ?? 0) % PATCH_COLOURS.length];
+  if (m.kind === 'closest') return 0xffffff;
+  if (m.kind === 'soiEnter' || m.kind === 'soiExit') return palette[(m.patchIndex + 1) % palette.length];
+  return palette[m.patchIndex % palette.length];
 }
 
 /** How far a patch reaches from its body's centre (m): apoapsis, or the SOI when open. */
@@ -520,5 +686,7 @@ in ${formatDuration(m.ut - now)}`;
       return 'Impact';
     case 'atmosphere':
       return 'Atmosphere';
+    case 'closest':
+      return `${system.bodies[m.nextBodyId ?? '']?.name ?? '?'} closest ${formatDistance(m.radius)}`;
   }
 }

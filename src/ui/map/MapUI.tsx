@@ -2,7 +2,7 @@ import type { Signal } from '@preact/signals';
 import { formatDistance, formatSpeed, formatWarp } from '../hud/format';
 import { HUD_CSS } from '../hud/style';
 import { formatDuration, formatEccentricity, formatUt } from './format';
-import type { MapInfo } from './mapData';
+import type { MapInfo, NodePanelData } from './mapData';
 import { MAP_CSS } from './style';
 
 /**
@@ -38,6 +38,22 @@ export interface MapUiModel {
   /** Which patch colours to show in the legend (CSS colours, one per patch drawn). */
   legend: Signal<{ colour: string; label: string }[]>;
   onFocus(item: FocusItem): void;
+  /** The selected manoeuvre node (S7); null when the vessel has none. */
+  node: Signal<NodePanelData | null>;
+  /** Can the active vessel plan burns at all (it has an orbit)? */
+  canPlan: Signal<boolean>;
+  /** A one-line message (warp drops and the like), restarted by `seq`. */
+  event: Signal<{ text: string; seq: number } | null>;
+  nodeActions: NodeActions;
+}
+
+/** What the node panel can ask of the scene; all changes go through world.setManeuverNodes. */
+export interface NodeActions {
+  /** Select the previous / next node. */
+  cycle(step: 1 | -1): void;
+  remove(): void;
+  /** Change the selected node: delta-v components (m/s) or time (s). */
+  adjust(change: { prograde?: number; radial?: number; ut?: number }): void;
 }
 
 export function MapUI({ model }: { model: MapUiModel }) {
@@ -47,9 +63,13 @@ export function MapUI({ model }: { model: MapUiModel }) {
       <TopBar model={model} />
       <InfoPanel model={model} />
       <FocusPanel model={model} />
+      <NodePanel model={model} />
       <Tooltip model={model} />
       <div class="wx-map-keys wx-panel">
         <b>wheel</b> zoom · <b>Tab</b> / double-click focus · <b>, .</b> warp · <b>M</b> / <b>Esc</b> flight
+        <br />
+        <b>click</b> trajectory: add node · <b>drag</b> handles or node · <b>wheel</b> on handle: fine ·{' '}
+        <b>right-click</b> / <b>Del</b> delete
       </div>
     </div>
   );
@@ -57,6 +77,7 @@ export function MapUI({ model }: { model: MapUiModel }) {
 
 function TopBar({ model }: { model: MapUiModel }) {
   const d = model.info.value;
+  const ev = model.event.value;
   return (
     <div class="wx-top">
       <div class="wx-top-card wx-panel">
@@ -68,6 +89,11 @@ function TopBar({ model }: { model: MapUiModel }) {
           {d?.bodyName && <span class="wx-dim">{d.bodyName}</span>}
         </div>
       </div>
+      {ev && (
+        <div key={ev.seq} class="wx-event">
+          {ev.text}
+        </div>
+      )}
     </div>
   );
 }
@@ -163,6 +189,95 @@ function FocusPanel({ model }: { model: MapUiModel }) {
           {it.sub && <span class="wx-focus-sub">{it.sub}</span>}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A -/+ pair: plain click is `step`, shift-click ten times that. */
+function Nudge({ onStep, step, title }: { onStep: (amount: number) => void; step: number; title: string }) {
+  return (
+    <span class="wx-nudge">
+      <button title={`${title} -${step} (shift: -${step * 10})`} onClick={(e) => onStep(-step * (e.shiftKey ? 10 : 1))}>
+        −
+      </button>
+      <button title={`${title} +${step} (shift: +${step * 10})`} onClick={(e) => onStep(step * (e.shiftKey ? 10 : 1))}>
+        +
+      </button>
+    </span>
+  );
+}
+
+function nextLabel(kind: 'enter' | 'exit' | 'impact' | 'atmosphere', name: string): string {
+  if (kind === 'enter') return `${name} encounter`;
+  if (kind === 'exit') return `Into ${name} orbit`;
+  if (kind === 'impact') return `Impact on ${name}`;
+  return 'Atmosphere entry';
+}
+
+function NodePanel({ model }: { model: MapUiModel }) {
+  const n = model.node.value;
+  const act = model.nodeActions;
+  if (!n) {
+    if (!model.canPlan.value) return null;
+    return (
+      <div class="wx-map-node wx-panel wx-map-node-empty">
+        <div class="wx-title">Manoeuvre planning</div>
+        <div class="wx-dim wx-small">Click your trajectory to schedule a burn. The Board loves a plan.</div>
+      </div>
+    );
+  }
+  const r = n.result;
+  return (
+    <div class="wx-map-node wx-panel">
+      <div class="wx-node-head">
+        <div class="wx-title">
+          Manoeuvre node {n.number} of {n.count}
+        </div>
+        {n.count > 1 && (
+          <span class="wx-nudge">
+            <button title="Previous node" onClick={() => act.cycle(-1)}>
+              &lsaquo;
+            </button>
+            <button title="Next node" onClick={() => act.cycle(1)}>
+              &rsaquo;
+            </button>
+          </span>
+        )}
+      </div>
+      <Row label="Δv" value={formatSpeed(n.deltaV)} strong />
+      <div class="wx-row">
+        <span class="wx-label">Prograde</span>
+        <Nudge title="Prograde" step={1} onStep={(x) => act.adjust({ prograde: x })} />
+        <span class="wx-value">{formatSpeed(n.prograde)}</span>
+      </div>
+      <div class="wx-row">
+        <span class="wx-label">Radial</span>
+        <Nudge title="Radial" step={1} onStep={(x) => act.adjust({ radial: x })} />
+        <span class="wx-value">{formatSpeed(n.radial)}</span>
+      </div>
+      <div class="wx-row">
+        <span class="wx-label">{n.timeToNode >= 0 ? 'Node in' : 'Node passed'}</span>
+        <Nudge title="Node time (s)" step={10} onStep={(x) => act.adjust({ ut: x })} />
+        <span class="wx-value">{formatDuration(Math.abs(n.timeToNode))}</span>
+      </div>
+      <div class="wx-sep" />
+      <Row label="Burn time" value={n.burnTime === null ? 'no engine lit' : formatDuration(n.burnTime)} />
+      <Row label="Start burn in" value={n.startBurnIn > 0 ? formatDuration(n.startBurnIn) : 'now'} strong={n.startBurnIn <= 0} />
+      <div class="wx-sep" />
+      {n.unreachable || !r ? (
+        <div class="wx-note">This node cannot be reached on the current plan.</div>
+      ) : (
+        <>
+          <div class="wx-small wx-dim">After the burn · {r.bodyName}</div>
+          <Row label="Apoapsis" value={r.apAltitude === null ? 'escape' : formatDistance(r.apAltitude)} strong />
+          <Row label="Periapsis" value={formatDistance(r.peAltitude)} strong />
+          {r.next && <Row label={nextLabel(r.next.kind, r.next.bodyName)} value={`in ${formatDuration(r.next.timeTo)}`} />}
+          {n.closest && <Row label={`Closest to ${n.closest.bodyName}`} value={formatDistance(n.closest.distance)} />}
+        </>
+      )}
+      <button class="wx-node-delete" onClick={() => act.remove()}>
+        Delete node
+      </button>
     </div>
   );
 }
