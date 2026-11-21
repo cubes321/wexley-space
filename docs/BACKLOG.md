@@ -23,33 +23,56 @@ Not yet verified by anyone: hand-flown keyboard play; a landing on Pip flown in 
 - **Decided: re-entry heat damage is wanted eventually, not now.** When scheduled it needs a
   per-part temperature limit, a heat-shield part, and a warning on the HUD before parts fail.
 
-## Open items (after Wave 4a)
+## State after Wave 4b (career mode complete, first balance pass)
 
-Done in Wave 4a (S13): deployment on rails; command-part vessels never deleted as debris; legs
-from old blueprints get a stage; crater/terrace fields in `TerrainDef`; World rename / remove /
-release; planet and shake kept after a crash; liftoff message only with an engine burning;
-touchdown speed at first contact; star placement in Halden's own SOI; sky renderer takes the
-body; one warp message helper; HUD layout down to 800 x 450; warp buttons on the map; Bombast's
-rings on the map; nodes draggable beyond one orbit; SAS node direction across an SOI change;
-audio stays silent until a gesture and when hidden. The builder has a proper hub button (S12).
-The reference rocket now lands intact under a larger starter parachute (planner, at the merge).
+`main`: 778 tests pass. Verified in the browser at the merge (frames driven from the console,
+autopilot flying): a new career starts with 40,000 and a named crew of four; signing the first
+four contracts gives 50,000; launching Intern One with a chosen crew member charges 19,900;
+reaching orbit completes all four contracts (70,100) and brings generated offers onto the
+board; a crew report is logged in flight; deorbit, parachute landing and recovery pay the
+refund (73,755), bank 10 science, return the crew and show the flight-review memo; the 10
+science buys the first tech node, which unlocks its part. No console errors.
 
-Still open
-- `src/app/programmeOps.ts` still has its own rename / remove / release; switch it to the
-  `World` methods (`removeVessel` returns the event; the app must pass it on).
-- A crash seen from the map still opens the flight scene to a black sky (the planet is kept
-  only once the flight scene has drawn the vessel's body).
-- The flight HUD shows no funds in career mode (S15 adds a funds chip through the app overlay).
-- Accepting a contract whose conditions are already met completes it at once (deliberate for
-  milestones; generated contracts should count only what happens after acceptance: S16).
+**Milestone 3 gate not yet met:** nobody has played a career from first launch to a Pip
+landing and return. That needs a human (or a much longer scripted run).
+
+### Balance numbers as they stand (planner's first pass; all are open to change)
+
+- Starting funds 40,000 (was 45,000). Kept the rule that a new career can afford two Intern
+  Ones (19,900 each) before signing anything.
+- Late tech nodes: Big Picture Thinking 180 (was 120), Firm Footing 260 (was 180), Executive
+  Seating 350 (was 250). Reason: one Pip landing with every instrument pays about 405 science,
+  which bought nearly half the old 1,015-point tree. The tree now totals 1,255.
+- Unchanged: part prices, recovery bands (35-95% by distance from the pad), milestone rewards
+  (ladder total 956,000), generated contracts at about 45% of an equivalent milestone, science
+  values (orbit and home with a thermometer: 30), hire price 3,000 rising by 1,000.
+- Observed: one orbital flight with the first four contracts leaves about 74,000. Money is
+  still not tight early; science is the real gate (the parts for a Pip landing cost about 145
+  to 265 science, against roughly 105 available on Brindle and 80-190 more from Pip and Morrow
+  flybys).
+
+### Open items
+
+Career
+- The post-flight memo has no science line; toasts show money amounts but not science amounts.
+- Career seams to tidy: `index.ts` should call `observeCrew` and export the crew and tech
+  helpers, so the app can drop `src/career/scenes/staff/crewHooks.ts`.
+- Careers started before Wave 4b lose access to non-starter parts (their empty tech slice
+  cannot be told from a new one).
+- The crew report keys on the pod part, not on crew actually aboard.
+- High rails warp can skip a science situation band between frames.
+- Science and crew belong to the vessel id that keeps the original id at staging; a separated
+  second pod carries nobody in the records.
+- The early generated board has only five distinct slots until Pip is visited.
+- The research tree needs horizontal scroll below about 1,350 px width.
 - Career scenes (Mission Control, Research, Staff) do not step the world; time stands still.
 - A flight resumed from the tracking station has no launch record for its memo.
-- Balance: the economy is generous until the Pip contracts. A balance pass follows Wave 4b.
+- The founding four crew are the same in every career (hires vary).
+
+Game
+- `src/app/programmeOps.ts` still has its own rename / remove / release; switch it to the
+  `World` methods.
+- A crash seen from the map still opens the flight scene to a black sky.
 - Audio has still not been reviewed for how it sounds.
 - Re-entry heat damage: wanted eventually (per-part limit, heat shield part, HUD warning).
 - The player has hand-played only briefly; controls feel is lightly tested.
-
-## After Wave 4b
-
-Balance pass, then the Milestone 3 gate: a new career played from first launch to a Pip landing
-and return on contract money, with tech unlocked by science and a named crew.

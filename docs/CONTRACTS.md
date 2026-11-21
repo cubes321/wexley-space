@@ -134,3 +134,8 @@ reason. (Changes are applied between waves, at the merge.)
   on) and `releaseActiveVessel`. `chute-s` drag area raised from 420 to 1,500 m^2 so the
   reference rocket lands with every part intact. Ownership for Wave 4b:
   `docs/sessions/WAVE4B.md`.
+- Wave 4b merge: tech tree and science (`src/career/tech.ts`, `science.ts`, five instrument
+  parts), crew with portraits and onboarding hints (`crew.ts`, `portraits/`, `tutorial/`),
+  generated contracts with an orbit-window condition and an after-signing rule
+  (`contracts.ts`, `data/generated*.ts`). Balance: `STARTING_FUNDS` 40,000; three late tech
+  costs raised. State and open items: `docs/BACKLOG.md`.

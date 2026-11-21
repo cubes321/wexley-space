@@ -142,8 +142,9 @@ funds and part prices, milestone then generated contracts, science and a tech tr
 roster, all in deadpan corporate voice; no bankruptcy game-over and no real-time timers.
 - Wave 4a (done, merged): S12 career foundation (model, money, milestone contracts, Mission Control, builder
   prices, seams for 4b) and S13 backlog and polish, in parallel.
-- Wave 4b (`docs/sessions/WAVE4B.md`, `S14.md`-`S16.md`): tech tree and science; crew and
-  guided first missions; generated contracts. Then a balance pass and the Milestone 3 gate.
+- Wave 4b (done, merged): tech tree and science; crew and guided first missions; generated
+  contracts; a first balance pass. The Milestone 3 gate (a career played from first launch
+  to a Pip landing and return) is still to be met by hand. State: `docs/BACKLOG.md`.
 
 ### Later, unscheduled
 Docking and stations, re-entry heating, rovers, communications range, data-driven mod parts,
