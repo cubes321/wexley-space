@@ -43,7 +43,7 @@ export function AppOverlay({
 const TOAST_SECONDS = 7;
 
 export const TOAST_CSS = `
-.wxa-toasts { position: absolute; right: 12px; top: 96px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none; z-index: 4; max-width: min(380px, calc(100vw - 24px)); }
+.wxa-toasts { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none; z-index: 4; max-width: min(380px, calc(100vw - 24px)); }
 .wxa-toastc {
   pointer-events: auto; cursor: pointer; background: var(--wx-panel); border: 1px solid var(--wx-edge);
   border-left: 3px solid var(--wx-orange); border-radius: 4px; padding: 7px 12px; font-size: 13px;

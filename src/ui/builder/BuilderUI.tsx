@@ -4,7 +4,6 @@ import type { BuilderStore } from '../../scenes/builder/store';
 import { Palette } from './Palette';
 import { StagingPanel } from './StagingPanel';
 import { BUILDER_CSS } from './styles';
-import { fmtFunds } from './format';
 
 /** The rocket builder's overlay: top bar, part palette (left), forecast and staging (right). */
 export function BuilderUI(props: {
@@ -103,12 +102,6 @@ function TopBar(props: { store: BuilderStore; onExit: () => void }) {
       </button>
       <button type="button" class="wxb-btn" onClick={store.undo} title="Undo (Ctrl+Z)">Undo</button>
       <span class="wxb-grow" />
-      {budget && (
-        <span class={'wxb-budget' + (budget.left < 0 ? ' wxb-bad' : '')} data-readout="budget" title={`Funds on hand: ${fmtFunds(budget.funds)}`}>
-          <span class="wxb-muted">Cost</span> <b data-readout="cost">{fmtFunds(budget.cost)}</b>
-          <span class="wxb-muted"> · left after launch</span> <b data-readout="left">{fmtFunds(budget.left)}</b>
-        </span>
-      )}
       <button
         type="button"
         class="wxb-btn wxb-launch"

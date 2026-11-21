@@ -619,6 +619,9 @@ export class GameSession {
     if (!canRecover(this.world.system, v)) return false;
     // The career sees the vessel before it leaves the world (refund, "recover" conditions).
     const before = this.career?.counters.ledgerSeq;
+    // A flight picked up again from the tracking station has no launch in this record: the
+    // career's flight account still knows what the launch cost.
+    const account = this.career?.economy.flights.find((f) => f.vesselId === id);
     if (this.career) this.toast(career.recovered(this.career, v, this.world.state.ut, this.careerCtx));
     if (!recoverVessel(this.world, id)) return false;
     if (this.programme && crewed) this.programme.stats.vesselsRecovered++;
@@ -633,7 +636,10 @@ export class GameSession {
             signoff: 'Facilities Management.',
           };
       const from = rec?.ledgerFrom ?? before;
-      if (this.career && from !== undefined) memo.lines.push(...moneyLines(career.ledgerSince(this.career, from)));
+      if (this.career && from !== undefined) {
+        if (rec?.ledgerFrom === undefined && account) memo.lines.push(`Original launch cost: ${career.formatFunds(account.cost)} (charged at launch, not counted again below).`);
+        memo.lines.push(...moneyLines(career.ledgerSince(this.career, from)));
+      }
       this.memo.value = memo;
     }
     if (rec) this.clearFlight();

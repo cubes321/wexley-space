@@ -4,7 +4,7 @@ import { apoapsisRadius, periapsisRadius, stateToElements } from '../core/orbit'
 import { railsFloorRadius } from '../core/flight/rails';
 import { isCrewed } from '../core/save/programme';
 import { MILESTONES } from './data/milestones';
-import { formatFunds, transact } from './economy';
+import { transact } from './economy';
 import type { CareerContext, CareerEvent, CareerNotice, CareerResult, CareerState } from './types';
 
 /**
@@ -31,7 +31,7 @@ import type { CareerContext, CareerEvent, CareerNotice, CareerResult, CareerStat
 // --- Data -------------------------------------------------------------------------------------------
 
 export type ContractCondition =
-  /** Reach `min` metres above the datum of `body` (in flight, not standing on a mountain). */
+  /** Reach `min` metres above the datum ("sea level") of `body`, in flight. Brindle's pad is ~1,320 m up. */
   | { kind: 'altitude'; body: BodyId; min: number }
   /** Climb above `body`'s atmosphere (or its terrain-clearance height, if it has none). */
   | { kind: 'space'; body: BodyId }
@@ -183,10 +183,12 @@ export function acceptContract(career: CareerState, id: string, ut: number): Car
   if (!c || c.status !== 'offered') return { ok: false, message: 'That contract is not on offer.' };
   c.status = 'active';
   c.acceptedUt = ut;
-  const notices: CareerNotice[] = [{ kind: 'contract', text: `Contract accepted: ${c.def.title}.`, contractId: id }];
+  const notices: CareerNotice[] = [];
   if (c.def.advance > 0) {
     transact(career, { ut, kind: 'advance', funds: c.def.advance, science: 0, text: `Advance: ${c.def.title}` });
-    notices.push({ kind: 'payment', text: `Advance received for ${c.def.title}: ${formatFunds(c.def.advance)}.`, funds: c.def.advance, contractId: id });
+    notices.push({ kind: 'payment', text: `Signed: ${c.def.title}. Advance received.`, funds: c.def.advance, contractId: id });
+  } else {
+    notices.push({ kind: 'contract', text: `Signed: ${c.def.title}.`, contractId: id });
   }
   return { ok: true, message: `Signed. ${c.def.from} has been informed and is cautiously optimistic.`, notices };
 }
@@ -212,7 +214,7 @@ export function abandonContract(career: CareerState, id: string, ut: number): Ca
   const notices: CareerNotice[] = [];
   if (c.def.advance > 0) {
     transact(career, { ut, kind: 'penalty', funds: -c.def.advance, science: 0, text: `Advance returned: ${c.def.title}` });
-    notices.push({ kind: 'charge', text: `Advance for ${c.def.title} returned: ${formatFunds(-c.def.advance)}.`, funds: -c.def.advance, contractId: id });
+    notices.push({ kind: 'charge', text: `Abandoned: ${c.def.title}. Advance returned.`, funds: -c.def.advance, contractId: id });
   }
   return { ok: true, message: 'Contract abandoned. The advance has been returned with an apology.', notices };
 }
@@ -282,7 +284,7 @@ export function describeCondition(cond: ContractCondition, ctx: CareerContext): 
   const name = (id: BodyId) => ctx.system.bodies[id]?.name ?? id;
   switch (cond.kind) {
     case 'altitude':
-      return `Reach ${cond.min >= 10_000 ? `${(cond.min / 1000).toLocaleString('en-GB')} km` : `${cond.min.toLocaleString('en-GB')} m`} above ${name(cond.body)}`;
+      return `Reach ${cond.min >= 10_000 ? `${(cond.min / 1000).toLocaleString('en-GB')} km` : `${cond.min.toLocaleString('en-GB')} m`} above ${name(cond.body)}'s sea level`;
     case 'space':
       return `Climb above ${name(cond.body)}'s atmosphere`;
     case 'orbit':
@@ -366,7 +368,7 @@ function complete(career: CareerState, c: ContractEntry, ut: number, notices: Ca
   transact(career, { ut, kind: 'reward', funds: c.def.reward, science, text: `Completed: ${c.def.title}` });
   notices.push({
     kind: 'contract',
-    text: `Contract complete: ${c.def.title}. ${formatFunds(c.def.reward)} received${science ? `, ${science} science` : ''}.`,
+    text: `Contract complete: ${c.def.title}.${science ? ` ${science} science.` : ''}`,
     funds: c.def.reward,
     science: science || undefined,
     contractId: c.id,
@@ -380,7 +382,7 @@ function fail(career: CareerState, c: ContractEntry, ut: number, notices: Career
   if (penalty > 0) transact(career, { ut, kind: 'penalty', funds: -penalty, science: 0, text: `Failed: ${c.def.title}` });
   notices.push({
     kind: 'contract',
-    text: `Contract failed: ${c.def.title}.${penalty > 0 ? ` Penalty ${formatFunds(-penalty)}.` : ''} The board is "not angry, just disappointed".`,
+    text: `Contract failed: ${c.def.title}. The board is "not angry, just disappointed".`,
     funds: penalty > 0 ? -penalty : undefined,
     contractId: c.id,
   });

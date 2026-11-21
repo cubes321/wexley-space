@@ -13,11 +13,12 @@ export const MILESTONES: ContractDef[] = [
     id: 'm-first-flight',
     kind: 'milestone',
     title: 'Initiative 001: Leave the Ground',
-    memo: 'The board would like to see a rocket go up. Any rocket. Up. A kilometre will do; please do not overdeliver on the first attempt.',
+    memo: 'The board would like to see a rocket go up. Any rocket. Up. The pad already stands 1,300 m above sea level, so 2,500 m is barely a kilometre of effort; please do not overdeliver on the first attempt.',
     from: 'Office of the Programme Director',
     advance: 1_000,
     reward: 4_000,
-    conditions: [{ kind: 'altitude', body: 'brindle', min: 1_000 }],
+    // Altitudes are above sea level (the datum), and the launch site is about 1,320 m up.
+    conditions: [{ kind: 'altitude', body: 'brindle', min: 2_500 }],
   },
   {
     id: 'm-ten-km',

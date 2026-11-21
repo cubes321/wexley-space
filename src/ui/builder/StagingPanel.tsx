@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { stageEntries } from '../../scenes/builder/model';
 import type { BuilderStore } from '../../scenes/builder/store';
-import { fmtKg, fmtM, fmtMs, fmtTime, fmtTwr } from './format';
+import { fmtFunds, fmtKg, fmtM, fmtMs, fmtTime, fmtTwr } from './format';
 import { PartIcon } from './PartIcon';
 
 /**
@@ -13,6 +13,8 @@ export function StagingPanel(props: { store: BuilderStore }) {
   const { store } = props;
   const design = store.design.value;
   const report = store.report.value;
+  /** Career mode (S12): the rocket's price against the funds; null in sandbox. */
+  const budget = store.budget.value;
   const rows = stageEntries(design, store.catalogue);
   const [dragOver, setDragOver] = useState<number | null>(null);
 
@@ -40,6 +42,17 @@ export function StagingPanel(props: { store: BuilderStore }) {
         </div>
         <div><span>Parts</span><b data-readout="parts">{report.partCount}</b></div>
         <div><span>Height</span><b data-readout="height">{fmtM(report.height)}</b></div>
+        {budget && (
+          <>
+            <div title="What this rocket costs on the pad, propellant included">
+              <span>Cost</span><b data-readout="cost" class="wxb-money">{fmtFunds(budget.cost)}</b>
+            </div>
+            <div title={`Funds on hand: ${fmtFunds(budget.funds)}`}>
+              <span>Funds left</span>
+              <b data-readout="left" class={'wxb-money' + (budget.left < 0 ? ' wxb-bad' : '')}>{fmtFunds(budget.left)}</b>
+            </div>
+          </>
+        )}
       </div>
       <div class="wxb-env">
         <label for="wxb-env">Stage figures at</label>
@@ -61,9 +74,10 @@ export function StagingPanel(props: { store: BuilderStore }) {
         <span class="wxb-key wxb-key-com" /> centre of mass
         <span class="wxb-key wxb-key-cot" /> centre of thrust (liftoff)
       </div>
-      {(report.errors.length > 0 || report.warnings.length > 0) && (
+      {(report.errors.length > 0 || report.warnings.length > 0 || budget?.reason) && (
         <ul class="wxb-warnings" data-readout="warnings">
           {report.errors.map((w) => <li key={w} class="wxb-error">{w}</li>)}
+          {budget?.reason && report.errors.length === 0 && <li class="wxb-error" data-readout="budget-refusal">{budget.reason}</li>}
           {report.warnings.map((w) => <li key={w}>{w}</li>)}
         </ul>
       )}

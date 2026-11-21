@@ -151,7 +151,7 @@ export function chargeLaunch(career: CareerState, vesselId: VesselId, name: stri
   transact(career, { ut, kind: 'launch', funds: -cost, science: 0, text: `Launch of ${name}`, vesselId });
   career.economy.flights = career.economy.flights.filter((f) => f.vesselId !== vesselId);
   career.economy.flights.push({ vesselId, name, cost: Math.round(cost), ut });
-  return [{ kind: 'charge', text: `${name} charged to the programme: ${formatFunds(-cost)}.`, funds: -cost, vesselId }];
+  return [{ kind: 'charge', text: `${name} charged to the programme.`, funds: -cost, vesselId }];
 }
 
 /** Pay the recovery refund for a vessel: changes `career`. */
@@ -160,7 +160,7 @@ export function payRecovery(career: CareerState, v: VesselState, ctx: CareerCont
   career.economy.flights = career.economy.flights.filter((f) => f.vesselId !== v.id);
   if (est.refund <= 0) return [];
   transact(career, { ut, kind: 'recovery', funds: est.refund, science: 0, text: `Recovery of ${v.name} (${est.label}, ${Math.round(est.fraction * 100)}%)`, vesselId: v.id });
-  return [{ kind: 'payment', text: `Recovery refund for ${v.name}: ${formatFunds(est.refund)} (${est.label}).`, funds: est.refund, vesselId: v.id }];
+  return [{ kind: 'payment', text: `Recovery refund for ${v.name} (${est.label}, ${Math.round(est.fraction * 100)}%).`, funds: est.refund, vesselId: v.id }];
 }
 
 /** Forget a lost vessel's flight account: changes `career`. The money is already spent. */
@@ -211,7 +211,7 @@ export function bridgeIfBroke(career: CareerState, ctx: CareerContext, ut: numbe
   const memo = ALLOCATION_MEMOS[Math.min(career.counters.allocations, ALLOCATION_MEMOS.length - 1)];
   career.counters.allocations++;
   transact(career, { ut, kind: 'allocation', funds: amount, science: 0, text: 'Bridging allocation from the board' });
-  return [{ kind: 'allocation', text: `${memo} ${formatFunds(amount)} received.`, funds: amount }];
+  return [{ kind: 'allocation', text: memo, funds: amount }];
 }
 
 // --- Formatting ----------------------------------------------------------------------------------

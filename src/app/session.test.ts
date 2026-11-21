@@ -366,4 +366,23 @@ describe('game session: career mode (S12)', () => {
     expect(session.toasts.value.map((t) => t.kind)).toEqual(['charge', 'payment']);
     expect(session.memo.value!.lines.join(' ')).toMatch(/Money in: recovery refund §18,905\. Money out: launch §19,900\. Net for the flight: −§995/);
   });
+
+  it('a vessel lost in flight is written off: the memo shows the launch cost, nothing is refunded', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.observe();
+    world.state.vessels = [];
+    world.state.activeVesselId = null;
+    session.onEvents([{ type: 'vesselRemoved', ut: 1, vesselId: id, reason: 'crashed' }]);
+    session.observe();
+    expect(session.career!.economy.flights).toEqual([]);
+    expect(session.career!.funds).toBe(45_000 - 19_900);
+    expect(session.programme!.stats.vesselsLost).toBe(1);
+    const memo = session.lossMemo('crashed')!;
+    expect(memo.title).toBe('Incident report');
+    expect(memo.lines.join(' ')).toMatch(/Money out: launch §19,900\. Net for the flight: −§19,900/);
+  });
 });
+

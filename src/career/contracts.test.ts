@@ -120,6 +120,15 @@ describe('the milestone ladder', () => {
     }
   });
 
+  it('the first rung needs a real climb: the pad itself is well above sea level', () => {
+    const first = MILESTONES.find((m) => m.id === 'm-first-flight')!.conditions[0] as Extract<ContractCondition, { kind: 'altitude' }>;
+    const pad = activeOf(fixture('pad'));
+    const padAltitude = Math.hypot(pad.pos.x, pad.pos.y) - brindle.radius;
+    expect(padAltitude).toBeGreaterThan(1_000);
+    expect(first.min - padAltitude).toBeGreaterThan(1_000);
+    expect(meets(first, activeOf(lifted(padAltitude + 50)), [], ctx, 0)).toBe(false);
+  });
+
   it('a new career has the first rungs on offer, nothing active', () => {
     const c = newCareer();
     expect(c.contracts.list.map((x) => x.id)).toEqual(['m-first-flight', 'm-ten-km', 'm-space', 'm-orbit']);
