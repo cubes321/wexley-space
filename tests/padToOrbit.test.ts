@@ -17,7 +17,7 @@ import { HALDEN_SYSTEM } from '../src/data/system';
  * `ControlInput`, one wall-clock tick at a time the way src/app/loop.ts does, warp included.
  */
 
-const DEBUG = !!process.env.WEX_DEBUG;
+const DEBUG = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.WEX_DEBUG;
 const brindle = HALDEN_SYSTEM.bodies.brindle;
 const MAX_WARP = WARP_RATES.length - 1;
 

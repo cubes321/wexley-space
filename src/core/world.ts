@@ -14,7 +14,7 @@ import type {
 import { MAX_PHYSICS_WARP_INDEX, PHYSICS_DT, THROTTLE_RATE, WARP_RATES } from './types';
 import { inAtmosphere } from './bodies/atmosphere';
 import { altitudeAt } from './bodies/surface';
-import { clamp } from './math/vec2';
+import { clamp, wrapAngle } from './math/vec2';
 import { vesselFromBlueprint } from './vessel/fromBlueprint';
 import { placeOnSurface } from './vessel/surfacePlacement';
 import { fireNextStage } from './vessel/staging';
@@ -419,4 +419,24 @@ export function recoverVessel(world: World, vesselId: VesselId): boolean {
   if (s.activeVesselId === vesselId) s.activeVesselId = null;
   if (s.warpIndex > 0) s.warpIndex = 0;
   return true;
+}
+
+/**
+ * Clear the launch pad before a new launch: remove vessels landed within `radius` metres of the
+ * launch site (left there by an earlier flight). Returns the ids removed.
+ */
+export function clearLaunchSite(world: World, radius = 100): VesselId[] {
+  const s = world.state;
+  const site = world.system.launchSite;
+  const body = world.system.bodies[site.bodyId];
+  const removed: VesselId[] = [];
+  s.vessels = s.vessels.filter((v) => {
+    if (v.situation !== 'landed' || v.parentBodyId !== site.bodyId || v.landedSurfaceAngle === null) return true;
+    const along = Math.abs(wrapAngle(v.landedSurfaceAngle - site.surfaceAngle)) * body.radius;
+    if (along > radius) return true;
+    removed.push(v.id);
+    return false;
+  });
+  if (s.activeVesselId !== null && removed.includes(s.activeVesselId)) s.activeVesselId = null;
+  return removed;
 }
