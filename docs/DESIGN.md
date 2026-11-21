@@ -118,7 +118,10 @@ scenes, and these docs.
 S1 orbital mechanics, S2 vessel and flight physics, S3 flight view and HUD, S4 rocket builder.
 Briefs: `docs/sessions/S1.md` ... `S4.md`.
 
-### Wave 2 — two parallel sessions, then Milestone 1 "Pad to orbit"
+### Wave 2 — Milestone 1 "Pad to orbit" (done, merged)
+Verified on the merged code: 321 tests including `tests/padToOrbit.test.ts`, and a browser
+playthrough (autopilot-flown via `__wex.autopilot`): build, launch, 80 x 92 km orbit, map,
+10 orbits at high warp with unchanged apsides, deorbit, parachute landing, recovery memo.
 S5 world integration (rails, warp, SOI, saves, scene flow), S6 map view.
 Gate: in the browser, build a two-stage rocket, launch, reach orbit, check the map, warp,
 deorbit and land under parachute; and the scripted-flight test does the same headlessly.
