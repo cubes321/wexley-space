@@ -95,3 +95,7 @@ Record every change to `src/core/types.ts` or to a fixed function signature here
 reason. (Changes are applied between waves, at the merge.)
 
 - Session 0: initial contracts.
+- Wave 1 merge: no type changes. Clarification: a radial orbit (zero angular momentum) has
+  `e === 1` exactly with a finite `a` of either sign; distinguish elliptic from hyperbolic by
+  the sign of `a`. `placeOnSurface` moved to `src/core/vessel/surfacePlacement.ts` (still
+  re-exported from `world.ts`).

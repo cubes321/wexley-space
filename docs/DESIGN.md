@@ -114,7 +114,7 @@ Repo, toolchain, contracts, app shell, input, fixtures, debug handle, seed data,
 "real" modules (terrain/rotation, atmosphere, mass properties, attachment rule), placeholder
 scenes, and these docs.
 
-### Wave 1 — four parallel sessions
+### Wave 1 — four parallel sessions (done, merged; see `docs/sessions/WAVE1-NOTES.md`)
 S1 orbital mechanics, S2 vessel and flight physics, S3 flight view and HUD, S4 rocket builder.
 Briefs: `docs/sessions/S1.md` ... `S4.md`.
 
