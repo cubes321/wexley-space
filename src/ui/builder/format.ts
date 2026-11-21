@@ -10,6 +10,7 @@ export const fmtTonnes = (kg: number) => `${(kg / 1000).toFixed(kg < 10_000 ? 2 
 export const fmtMs = (v: number) => `${fmtInt(v)} m/s`;
 export const fmtKn = (n: number) => `${fmtInt(n / 1000)} kN`;
 export const fmtTwr = (v: number) => v.toFixed(2);
+export const fmtM = (v: number) => `${v.toFixed(1)} m`;
 
 export function fmtTime(s: number): string {
   if (!isFinite(s) || s <= 0) return '–';
@@ -42,10 +43,19 @@ export function keyStat(def: PartDef): string {
   const fuel = (def.resources.liquid ?? 0) + (def.resources.solid ?? 0);
   if (fuel > 0) return `${fmtInt(fuel)} kg propellant`;
   if (def.parachute) return `Parachute · safe below ${def.parachute.maxSafeSpeed} m/s`;
+  if (def.landingLeg) return `Landing leg · touchdown up to ${def.landingLeg.maxTouchdownSpeed} m/s`;
   if (def.decoupler) return def.radialAttachable ? 'Radial separation' : 'Stack separation';
   if (def.reactionWheel) return `Torque ${fmtInt(def.reactionWheel.torque / 1000)} kN·m`;
   if (def.radialAttachable) return 'Side-mounted';
   return `${def.size.w.toFixed(1)} m wide`;
+}
+
+/** 'S', 'M', or 'M above, S below' for a part with differently sized nodes. */
+export function stackSizeLabel(def: PartDef): string {
+  const top = def.attachNodes.find((n) => n.pos.y > 0)?.size ?? (def.attachNodes.some((n) => n.pos.y > 0) ? 'S' : null);
+  const bottom = def.attachNodes.find((n) => n.pos.y < 0)?.size ?? (def.attachNodes.some((n) => n.pos.y < 0) ? 'S' : null);
+  if (top && bottom && top !== bottom) return `${top} above, ${bottom} below`;
+  return `size ${top ?? bottom ?? 'S'}`;
 }
 
 /** Detailed stat lines for the palette's info box. */
@@ -60,8 +70,11 @@ export function detailLines(def: PartDef): string[] {
   }
   if (def.reactionWheel) lines.push(`Reaction wheel ${fmtInt(def.reactionWheel.torque)} N·m`);
   if (def.parachute) lines.push(`Deployed drag area ${def.parachute.deployedCdA} m²`);
+  if (def.landingLeg) {
+    lines.push(`Deploys with its stage in ${def.landingLeg.deployTime} s · absorbs ${def.landingLeg.maxTouchdownSpeed} m/s touchdowns`);
+  }
   const attach: string[] = [];
-  if (def.attachNodes.length) attach.push('stacks');
+  if (def.attachNodes.length) attach.push(`stacks (${stackSizeLabel(def)})`);
   if (def.radialAttachable) attach.push('mounts on sides');
   if (def.acceptsRadial) attach.push('takes side-mounted parts');
   if (attach.length) lines.push(attach.join(' · '));

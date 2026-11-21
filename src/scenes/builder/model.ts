@@ -125,9 +125,19 @@ export function usedNodes(parts: readonly BlueprintPart[], partId: string): Set<
   return used;
 }
 
-/** Can a child's node `child` join a parent's node `parent`? Upward-facing nodes meet downward ones. */
-function nodesMate(parent: AttachNode, child: AttachNode): boolean {
+/** Stack diameter class of a node (absent = 'S'). */
+export function nodeSize(n: AttachNode): 'S' | 'M' {
+  return n.size ?? 'S';
+}
+
+/** Do the two nodes face each other? Upward-facing nodes meet downward ones. */
+function nodesFace(parent: AttachNode, child: AttachNode): boolean {
   return (parent.pos.y > 0 && child.pos.y < 0) || (parent.pos.y < 0 && child.pos.y > 0);
+}
+
+/** Can a child's node `child` join a parent's node `parent`? Facing, and the same size (S9). */
+function nodesMate(parent: AttachNode, child: AttachNode): boolean {
+  return nodesFace(parent, child) && nodeSize(parent) === nodeSize(child);
 }
 
 /**
@@ -261,6 +271,93 @@ export function stackTargets(design: Design, catalogue: PartCatalogue, asm: Asse
         out.push({ parentId: parent.id, attach, pos: attachedPosition(pdef, parent.pos, rootDef, attach) });
       }
     }
+  }
+  return out;
+}
+
+/** A stack placement refused only because the two nodes are different sizes. */
+export interface SizeMismatch {
+  parentId: string;
+  /** Where the assembly root's centre would have gone. */
+  pos: Vec2;
+  /** Size of the free node on the rocket. */
+  nodeSize: 'S' | 'M';
+  /** Size of the held part's node. */
+  partSize: 'S' | 'M';
+}
+
+/**
+ * The nearest stack placement within `maxDist` of `point` that is refused only for size (S9),
+ * for the ghost's "wrong size" hint. Null if there is none, or if a valid placement is closer.
+ */
+export function sizeMismatchNear(
+  design: Design,
+  catalogue: PartCatalogue,
+  asm: Assembly,
+  point: Vec2,
+  maxDist: number,
+  symmetry = false,
+): SizeMismatch | null {
+  if (design.parts.length === 0) return null;
+  const rootDef = getPartDef(catalogue, asm.parts[0].defId);
+  const rootUsed = usedNodes(asm.parts, asm.parts[0].id);
+  const freeRootNodes = rootDef.attachNodes.filter((n) => !rootUsed.has(n.id));
+  let best: SizeMismatch | null = null;
+  let bestD = maxDist;
+  for (const parent of design.parts) {
+    const pdef = getPartDef(catalogue, parent.defId);
+    const used = usedNodes(design.parts, parent.id);
+    for (const pn of pdef.attachNodes) {
+      if (used.has(pn.id)) continue;
+      for (const cn of freeRootNodes) {
+        if (!nodesFace(pn, cn) || nodeSize(pn) === nodeSize(cn)) continue;
+        const attach: Attachment = { kind: 'stack', parentNode: pn.id, childNode: cn.id };
+        const pos = attachedPosition(pdef, parent.pos, rootDef, attach);
+        const d = Math.hypot(pos.x - point.x, pos.y - point.y);
+        if (d > bestD) continue;
+        bestD = d;
+        best = { parentId: parent.id, pos, nodeSize: nodeSize(pn), partSize: nodeSize(cn) };
+      }
+    }
+  }
+  if (!best) return null;
+  const valid = findSnap(design, catalogue, asm, point, maxDist, symmetry);
+  if (valid && Math.hypot(valid.pos.x - point.x, valid.pos.y - point.y) <= bestD) return null;
+  return best;
+}
+
+/** Free stack nodes on the rocket that the held part could only reach with an adapter. */
+export function mismatchedNodes(design: Design, catalogue: PartCatalogue, asm: Assembly): Vec2[] {
+  const rootDef = getPartDef(catalogue, asm.parts[0].defId);
+  const rootUsed = usedNodes(asm.parts, asm.parts[0].id);
+  const freeRootNodes = rootDef.attachNodes.filter((n) => !rootUsed.has(n.id));
+  const out: Vec2[] = [];
+  for (const parent of design.parts) {
+    const pdef = getPartDef(catalogue, parent.defId);
+    const used = usedNodes(design.parts, parent.id);
+    for (const pn of pdef.attachNodes) {
+      if (used.has(pn.id)) continue;
+      const faces = freeRootNodes.filter((cn) => nodesFace(pn, cn));
+      if (faces.length > 0 && faces.every((cn) => nodeSize(cn) !== nodeSize(pn))) {
+        out.push({ x: parent.pos.x + pn.pos.x, y: parent.pos.y + pn.pos.y });
+      }
+    }
+  }
+  return out;
+}
+
+/** Stack joins in a design whose two nodes differ in size (allowed only in old saved designs). */
+export function mismatchedJoins(parts: readonly BlueprintPart[], catalogue: PartCatalogue): string[] {
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const out: string[] = [];
+  for (const p of parts) {
+    if (p.attach?.kind !== 'stack' || p.parentId === null) continue;
+    const parent = byId.get(p.parentId);
+    if (!parent) continue;
+    const a = p.attach;
+    const pn = getPartDef(catalogue, parent.defId).attachNodes.find((n) => n.id === a.parentNode);
+    const cn = getPartDef(catalogue, p.defId).attachNodes.find((n) => n.id === a.childNode);
+    if (pn && cn && nodeSize(pn) !== nodeSize(cn)) out.push(p.id);
   }
   return out;
 }
@@ -499,7 +596,7 @@ export function renameDesign(design: Design, name: string): Design {
 
 /** Parts that do something when their stage fires. */
 export function isStageable(def: PartDef): boolean {
-  return !!(def.engine || def.decoupler || def.parachute);
+  return !!(def.engine || def.decoupler || def.parachute || def.landingLeg);
 }
 
 /**
@@ -511,7 +608,9 @@ export function isStageable(def: PartDef): boolean {
  *  - a group's engines ignite when the stack below them has been dropped (the same stage as the
  *    stack decoupler below), or, if only radial groups hang off it, together with the first of
  *    those (so a core lights with its boosters); a group with nothing below ignites at stage 0;
- *  - parachutes come last.
+ *  - parachutes come last, the ones that survive the highest speed first (a drogue opens a stage
+ *    before the main chutes);
+ *  - landing legs deploy with the last parachutes (or, with no parachutes, after everything else).
  * Intern One gets: 0 = lower engine; 1 = decoupler + upper engine; 2 = parachute.
  */
 export function autoStages(parts: readonly BlueprintPart[], catalogue: PartCatalogue): Map<string, number> {
@@ -578,8 +677,14 @@ export function autoStages(parts: readonly BlueprintPart[], catalogue: PartCatal
   };
 
   const { end } = solve(root);
+  // Parachutes by safe speed, fastest first: one stage per distinct speed.
+  const speeds = [...new Set(parts.flatMap((p) => (def(p).parachute ? [def(p).parachute!.maxSafeSpeed] : [])))].sort(
+    (a, b) => b - a,
+  );
   for (const p of parts) {
-    if (def(p).parachute) stages.set(p.id, end + 1);
+    const chute = def(p).parachute;
+    if (chute) stages.set(p.id, end + 1 + speeds.indexOf(chute.maxSafeSpeed));
+    else if (def(p).landingLeg) stages.set(p.id, end + Math.max(speeds.length, 1));
     else if (!stages.has(p.id)) stages.set(p.id, -1);
   }
   return stages;

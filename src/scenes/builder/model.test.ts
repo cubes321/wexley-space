@@ -19,12 +19,14 @@ import {
   placeRoot,
   removeStage,
   resetStaging,
+  mismatchedJoins,
+  sizeMismatchNear,
   stackTargets,
   stageEntries,
   toBlueprint,
   type Design,
 } from './model';
-import { designReport } from './report';
+import { designReport, readoutEnvironments, thrustBalance } from './report';
 
 const SNAP = 0.5;
 
@@ -382,9 +384,11 @@ describe('staging editor', () => {
 
 describe('reports', () => {
   it('flags missing parachute and weak first stage', () => {
+    // (S9: an M pod needs the downsizing adapter before S parts.)
     let d = drop(emptyDesign(), 'pod-m', { x: 0, y: 0 });
-    d = drop(d, 'tank-s-1000', { x: 0, y: -1.3 });
-    d = drop(d, 'engine-s-vac', { x: 0, y: -2.45 });
+    d = drop(d, 'adapter-ms', { x: 0, y: -1.2 });
+    d = drop(d, 'tank-s-1000', { x: 0, y: -2.1 });
+    d = drop(d, 'engine-s-vac', { x: 0, y: -3.25 });
     const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
     expect(r.errors).toEqual([]);
     expect(r.warnings.some((w) => w.includes('thrust-to-weight'))).toBe(true);
@@ -394,5 +398,114 @@ describe('reports', () => {
   it('refuses an empty design', () => {
     const r = designReport(null, CAT, HALDEN_SYSTEM);
     expect(r.errors.length).toBe(1);
+  });
+});
+
+describe('stack sizes (S9)', () => {
+  it('only joins nodes of the same size, and says why when it refuses', () => {
+    const d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    const big = newAssembly('tank-m-6000', CAT);
+    expect(stackTargets(d, CAT, big)).toEqual([]);
+    const below = { x: 0, y: -0.55 - 1.1 };
+    expect(findSnap(d, CAT, big, below, SNAP, false)).toBeNull();
+    expect(sizeMismatchNear(d, CAT, big, below, SNAP)).toMatchObject({ nodeSize: 'S', partSize: 'M' });
+    // A part that does fit gets no hint.
+    expect(sizeMismatchNear(d, CAT, newAssembly('tank-s-2000', CAT), { x: 0, y: -1.55 }, SNAP)).toBeNull();
+  });
+
+  it('bridges sizes with adapters both ways', () => {
+    let d = drop(emptyDesign(), 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'adapter-sm', { x: 0, y: -0.95 });
+    d = drop(d, 'tank-m-6000', { x: 0, y: -2.45 });
+    d = drop(d, 'engine-m-liquid', { x: 0, y: -4.55 });
+    expect(d.parts.map((p) => p.defId)).toEqual(['pod-s', 'adapter-sm', 'tank-m-6000', 'engine-m-liquid']);
+    let m = drop(emptyDesign(), 'pod-m', { x: 0, y: 0 });
+    m = drop(m, 'adapter-ms', { x: 0, y: -1.2 });
+    m = drop(m, 'tank-s-2000', { x: 0, y: -2.6 });
+    expect(m.parts).toHaveLength(3);
+    expect(mismatchedJoins(toBlueprint(m)!.parts, CAT)).toEqual([]);
+  });
+
+  it('still loads an older design that joins different sizes, with a warning', () => {
+    const bp = structuredClone(STARTER_ROCKET);
+    bp.parts.find((p) => p.id === 'tank-l3')!.defId = 'tank-m-6000';
+    const d = designFromBlueprint(bp, CAT);
+    expect(d.parts).toHaveLength(bp.parts.length);
+    expect(mismatchedJoins(d.parts, CAT).length).toBe(2); // above and below the big tank
+    const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some((w) => w.includes('different sizes'))).toBe(true);
+  });
+});
+
+describe('landing gear and chutes in the staging (S9)', () => {
+  function lander(withChutes: boolean): Design {
+    let d = drop(emptyDesign(), 'probe-s', { x: 0, y: 0 });
+    if (withChutes) {
+      d = drop(d, 'chute-drogue', { x: 0, y: 0.4 });
+      d = drop(d, 'chute-s', { x: 0, y: 0.7 });
+    }
+    d = drop(d, 'tank-s-400', { x: 0, y: -0.55 });
+    d = drop(d, 'engine-s-lander', { x: 0, y: -1.2 });
+    d = drop(d, 'legs-s', { x: -0.8, y: -0.55 }, true);
+    return d;
+  }
+  const stageOf = (d: Design, defId: string) => [...new Set(d.parts.filter((p) => p.defId === defId).map((p) => p.stage))];
+
+  it('deploys the legs after the last engine stage when there are no parachutes', () => {
+    const d = lander(false);
+    expect(stageOf(d, 'engine-s-lander')).toEqual([0]);
+    expect(stageOf(d, 'legs-s')).toEqual([1]);
+    expect(stageEntries(d, CAT)[1].map((e) => e.defId)).toEqual(['legs-s']);
+  });
+
+  it('opens the drogue first, then the main chute with the legs', () => {
+    const d = lander(true);
+    expect(stageOf(d, 'chute-drogue')).toEqual([1]);
+    expect(stageOf(d, 'chute-s')).toEqual([2]);
+    expect(stageOf(d, 'legs-s')).toEqual([2]);
+  });
+});
+
+describe('readouts (S9)', () => {
+  it('offers the launch body, vacuum and every other solid surface', () => {
+    const envs = readoutEnvironments(HALDEN_SYSTEM);
+    expect(envs[0].id).toBe(HALDEN_SYSTEM.launchSite.bodyId);
+    expect(envs[1].id).toBe('vacuum');
+    expect(envs.some((e) => e.id === 'pip')).toBe(true);
+    expect(envs.every((e) => HALDEN_SYSTEM.bodies[e.id]?.kind !== 'gas')).toBe(true);
+  });
+
+  it('works out per-stage figures at the chosen body', () => {
+    const bp = toBlueprint(buildInternOne());
+    const home = designReport(bp, CAT, HALDEN_SYSTEM);
+    const pip = designReport(bp, CAT, HALDEN_SYSTEM, 'pip');
+    const pipG = HALDEN_SYSTEM.bodies.pip.mu / HALDEN_SYSTEM.bodies.pip.radius ** 2;
+    expect(pip.env.id).toBe('pip');
+    // Airless: the full vacuum delta-v; thrust-to-weight against Pip's gravity.
+    expect(pip.rows[1].at.deltaVAtPressure).toBeCloseTo(pip.rows[1].vac.deltaVVac, 6);
+    expect(pip.rows[1].at.twr).toBeCloseTo(pip.rows[1].vac.thrustVac / (pip.rows[1].vac.startMass * pipG), 6);
+    expect(home.rows[0].at.twr).toBeCloseTo(home.rows[0].sl.twr, 9);
+    expect(pip.totalDeltaVAt).toBeCloseTo(pip.totalDeltaVVac, 6);
+    expect(home.height).toBeCloseTo(1.1 + 0.3 + 2 + 1.5 + 0.4 + 3 * 2 + 1.5, 9);
+    expect(home.partCount).toBe(11);
+  });
+
+  it('puts the centre of thrust on the axis for a symmetric rocket, and warns when it is not', () => {
+    const bp = toBlueprint(buildInternOne())!;
+    const balance = thrustBalance(bp, CAT);
+    // The upper engine, lit at stage 1, is still the one burning in the parachute stage.
+    expect(balance.map((b) => b.stage)).toEqual([0, 1, 2]);
+    expect(balance.every((b) => Math.abs(b.offset) < 1e-9)).toBe(true);
+    const lower = bp.parts.find((p) => p.defId === 'engine-s-liquid' && p.stage === 0)!;
+    expect(balance[0].cot).toEqual(lower.pos);
+    expect(balance[0].com.y).toBeGreaterThan(lower.pos.y);
+
+    // One booster on one side only.
+    let d = buildInternOne();
+    d = drop(d, 'booster-s-solid', { x: -1.1, y: -5.45 }, false);
+    const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    expect(r.balance[0].offset).toBeLessThan(-0.05);
+    expect(r.warnings.some((w) => w.includes('Stage 0 thrust runs'))).toBe(true);
   });
 });

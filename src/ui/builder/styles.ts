@@ -47,6 +47,14 @@ export const BUILDER_CSS = `
 .wxb-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 0 10px 8px; }
 .wxb-summary div { display: flex; justify-content: space-between; gap: 6px; }
 .wxb-summary span { color: #8d96a6; }
+.wxb-env { display: flex; align-items: center; gap: 6px; padding: 0 10px 6px; }
+.wxb-env label { color: #8d96a6; }
+.wxb-env select { flex: 1; background: #0a0d14; color: #e8ecf4; border: 1px solid #3a4459; border-radius: 4px; padding: 2px 4px; font: inherit; }
+.wxb-legend { display: flex; align-items: center; gap: 4px; padding: 0 10px 8px; color: #8d96a6; font-size: 11px; }
+.wxb-key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 6px; }
+.wxb-key:first-child { margin-left: 0; }
+.wxb-key-com { background: conic-gradient(#f2f0ea 0 25%, #15181f 0 50%, #f2f0ea 0 75%, #15181f 0); border: 1px solid #f2f0ea; }
+.wxb-key-cot { background: #f28c28; border: 1px solid #15181f; }
 .wxb-warnings { margin: 0 8px 8px; padding: 6px 8px 6px 22px; background: #2a2116; border: 1px solid #6a4a22; border-radius: 4px; color: #f2c48a; }
 .wxb-warnings li { margin: 1px 0; }
 .wxb-warnings .wxb-error { color: #ff8a80; }

@@ -122,5 +122,27 @@ const drogue: PartDef = {
   },
 };
 
+const adapterMS: PartDef = {
+  id: 'adapter-ms',
+  name: 'Rightsizing Adapter M-S',
+  description: 'Bridges a 2.0 m department above with a 1.2 m department below. Nobody is being let go.',
+  category: 'structural',
+  dryMass: 120,
+  size: { w: 2.0, h: 0.8 },
+  attachNodes: stackNodes(0.8, 'M', 'S'),
+  radialAttachable: false,
+  acceptsRadial: false,
+  resources: {},
+  crashTolerance: 8,
+  cdA: 0.6,
+  shape: {
+    polys: [
+      { points: trapezoid(1.2, 2.0, -0.4, 0.4), fill: PALETTE.hull },
+      { points: trapezoid(1.85, 2.0, 0.25, 0.4), fill: PALETTE.hullShade },
+      { points: trapezoid(1.2, 1.3, -0.4, -0.3), fill: PALETTE.orange },
+    ],
+  },
+};
+
 /** The parts added in Wave 3, in palette order within each category. */
-export const WAVE3_PARTS: PartDef[] = [landerTank, landerEngine, drogue, legsM];
+export const WAVE3_PARTS: PartDef[] = [landerTank, landerEngine, drogue, adapterMS, legsM];
