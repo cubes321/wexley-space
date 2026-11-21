@@ -10,8 +10,8 @@ import type { GameSession } from './session';
  * folder exports `createScene(): Scene` from its index.ts.
  */
 
-/** 'start' is the title screen (S5). */
-export type SceneName = 'start' | 'builder' | 'flight' | 'map';
+/** 'start' is the title screen (S5); 'hub' the programme hub and 'tracking' the tracking station (S11). */
+export type SceneName = 'start' | 'hub' | 'builder' | 'flight' | 'map' | 'tracking';
 
 /** What a scene is given to draw into. Both are created on enter and destroyed on exit for you. */
 export interface SceneMount {
@@ -50,6 +50,13 @@ export interface GameContext {
 export interface Scene {
   /** Should the world be stepped while this scene is showing? (flight, map: yes; builder: no) */
   readonly simulates: boolean;
+  /**
+   * Does the player's flight input (throttle, rotate, staging, SAS) reach the world while this
+   * scene is showing? Default true. Scenes that simulate without showing a vessel (the hub, the
+   * tracking station) set it false: the world then gets neutral input apart from time warp, so
+   * W or Space cannot throttle or stage the last active vessel unseen.
+   */
+  readonly flightInput?: boolean;
   enter(ctx: GameContext, mount: SceneMount, params: Record<string, unknown>): void;
   /**
    * Called once per animation frame, after any world steps. `realDt` is wall-clock seconds

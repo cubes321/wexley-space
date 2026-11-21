@@ -1,20 +1,101 @@
 import { render } from 'preact';
-import { Graphics } from 'pixi.js';
-import { makeRng } from '../core/math/rng';
+import { useState } from 'preact/hooks';
+import { DEFAULT_PROGRAMME_NAME } from '../core/save';
+import { Backdrop } from '../render/tracking/backdrop';
 import type { GameContext, Scene, SceneMount } from './scene';
+import type { Result } from './session';
+import { SavesPanel } from './savesUI';
 import { APP_CSS, Buttons } from './ui';
 
 /**
- * The start screen (S5): title, "New rocket" (to the builder) and "Continue" (the newest save).
+ * The start screen (S5, programme flow by S11): "Continue" resumes the programme from its
+ * autosave, "New programme" starts an empty one (asking first if there is one on file), and
+ * "Load or import" lists the save slots and takes an exported file.
  * Behind it, a still picture of Brindle's limb under a starfield.
  */
 
+/** Where to go once a programme is loaded: the vessel being flown, else the hub. */
+export function sceneAfterLoad(ctx: GameContext): 'flight' | 'hub' {
+  return ctx.world.state.activeVesselId ? 'flight' : 'hub';
+}
+
 function StartScreen({ ctx }: { ctx: GameContext }) {
-  const label = ctx.session.continueLabel;
+  const [mode, setMode] = useState<'menu' | 'new' | 'load'>('menu');
+  const [name, setName] = useState(DEFAULT_PROGRAMME_NAME);
+  const [error, setError] = useState<string | null>(null);
+  void ctx.session.revision.value;
+  const info = ctx.session.continueInfo();
+  const onFile = info !== null && !('error' in info);
+
+  const go = (r: Result) => ctx.scenes.goTo(sceneAfterLoad(ctx), { message: r.message });
   const cont = () => {
-    if (!ctx.session.continueGame()) return;
-    ctx.scenes.goTo(ctx.world.state.activeVesselId ? 'flight' : 'builder');
+    const r = ctx.session.continueProgramme();
+    if (r.ok) go(r);
+    else setError(r.message);
   };
+  const start = () => {
+    ctx.session.newProgramme(name);
+    ctx.scenes.goTo('hub', { message: `${ctx.session.programme?.name} is open for business. The first rocket will not build itself.` });
+  };
+
+  let body;
+  if (mode === 'new') {
+    body = (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          start();
+        }}
+      >
+        <label class="wxa-small wxa-dim" for="wx-prog-name">
+          Programme name
+        </label>
+        <input id="wx-prog-name" class="wxa-input" maxLength={60} value={name} ref={(el) => el?.focus()} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        {info && (
+          <p class="wxa-warn wxa-small" style={{ marginBottom: 0 }}>
+            This replaces the autosave of {'error' in info ? 'the current programme' : `"${info.programmeName}"`}. Manual
+            slots and exported files are kept.
+          </p>
+        )}
+        <Buttons
+          items={[
+            { label: info ? 'Discard autosave and start' : 'Start the programme', primary: true, onClick: start },
+            { label: 'Back', onClick: () => setMode('menu') },
+          ]}
+        />
+      </form>
+    );
+  } else if (mode === 'load') {
+    body = (
+      <>
+        <SavesPanel session={ctx.session} mode="start" onLoaded={go} />
+        <Buttons items={[{ label: 'Back', onClick: () => setMode('menu') }]} />
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <Buttons
+          items={[
+            {
+              label: onFile ? `Continue: ${info.programmeName}` : 'Continue',
+              primary: onFile,
+              disabled: !onFile,
+              title: onFile ? info.label : 'Nothing on file yet',
+              onClick: cont,
+            },
+            { label: 'New programme', primary: !onFile, onClick: () => setMode('new') },
+            { label: 'Load or import', onClick: () => setMode('load') },
+          ]}
+        />
+        <div class="wxa-small wxa-dim" style={{ marginTop: '10px' }}>
+          {info === null ? 'No programme on file.' : 'error' in info ? '' : `On file: ${info.label}`}
+        </div>
+        {info && 'error' in info && <div class="wxa-error">The autosave could not be read: {info.error}</div>}
+      </>
+    );
+  }
+
   return (
     <div class="wxa">
       <style>{APP_CSS}</style>
@@ -24,20 +105,8 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
           Space Programme<span>.</span>
         </h1>
         <div class="wxa-tagline">Leveraging verticality since the last reorganisation.</div>
-        <Buttons
-          items={[
-            { label: 'New rocket', primary: true, onClick: () => ctx.scenes.goTo('builder') },
-            {
-              label: 'Continue',
-              disabled: !label,
-              title: label ?? 'Nothing on file yet',
-              onClick: cont,
-            },
-          ]}
-        />
-        <div class="wxa-small wxa-dim" style={{ marginTop: '10px' }}>
-          {label ? `On file: ${label}` : 'No saved flights on file.'}
-        </div>
+        {body}
+        {error && <div class="wxa-error">{error}</div>}
       </div>
     </div>
   );
@@ -46,43 +115,20 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
 export function createStartScene(): Scene {
   let ctx: GameContext;
   let mount: SceneMount;
-  let g: Graphics;
-  let drawnFor = '';
-
-  const draw = () => {
-    const { width, height } = ctx.app.screen;
-    const key = `${width}x${height}`;
-    if (key === drawnFor) return;
-    drawnFor = key;
-    g.clear();
-    const rng = makeRng(4242);
-    for (let i = 0; i < 260; i++) {
-      const x = rng() * width;
-      const y = rng() * height;
-      const r = rng() < 0.08 ? 1.6 : 0.9;
-      g.circle(x, y, r).fill({ color: 0xe9e4d8, alpha: 0.25 + 0.6 * rng() });
-    }
-    const brindle = ctx.system.bodies[ctx.system.launchSite.bodyId];
-    const R = Math.max(width, height) * 1.6;
-    const cx = width * 0.62;
-    const cy = height + R - height * 0.2;
-    g.circle(cx, cy, R + 26).fill({ color: brindle.atmosphere?.colour ?? 0x6fb4e8, alpha: 0.18 });
-    g.circle(cx, cy, R + 10).fill({ color: brindle.atmosphere?.colour ?? 0x6fb4e8, alpha: 0.3 });
-    g.circle(cx, cy, R).fill(brindle.terrain?.colour ?? brindle.colour);
-  };
+  let backdrop: Backdrop;
 
   return {
     simulates: false,
     enter(c: GameContext, m: SceneMount) {
       ctx = c;
       mount = m;
-      g = new Graphics();
-      mount.layer.addChild(g);
-      draw();
+      backdrop = new Backdrop(ctx.system, 'limb');
+      mount.layer.addChild(backdrop.graphics);
+      backdrop.draw(ctx.app.screen.width, ctx.app.screen.height);
       render(<StartScreen ctx={ctx} />, mount.ui);
     },
     frame() {
-      draw();
+      backdrop.draw(ctx.app.screen.width, ctx.app.screen.height);
     },
     exit() {
       render(null, mount.ui);

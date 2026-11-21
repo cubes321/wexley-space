@@ -21,10 +21,13 @@ export interface FlightRecord {
   reachedSpace: boolean;
   /** Bodies whose sphere of influence it visited, in order. */
   bodies: string[];
+  /** Which programme flight this is (1 = the first launch); absent for a debug world. */
+  flightNumber?: number;
 }
 
-export function newRecord(v: VesselState): FlightRecord {
+export function newRecord(v: VesselState, flightNumber?: number): FlightRecord {
   return {
+    ...(flightNumber ? { flightNumber } : {}),
     vesselId: v.id,
     vesselName: v.name,
     maxAltitude: 0,
@@ -76,6 +79,7 @@ export function flightMemo(
   outcome: { kind: 'recovered' } | { kind: 'lost'; reason: string },
 ): Memo {
   const lines: string[] = [];
+  if (rec.flightNumber) lines.push(`Programme flight no. ${rec.flightNumber}.`);
   lines.push(`Peak altitude: ${km(rec.maxAltitude)}. Top speed: ${Math.round(rec.topSpeed).toLocaleString('en-GB')} m/s.`);
   if (rec.reachedOrbit) {
     lines.push('Orbit: achieved. The board notes this with measured enthusiasm.');

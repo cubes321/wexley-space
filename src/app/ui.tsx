@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import type { Blueprint, VesselState } from '../core/types';
 import type { GameSession } from './session';
 import type { Memo } from './flightRecord';
 
@@ -69,6 +70,31 @@ export const APP_CSS = `
   border-radius: 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.35); white-space: nowrap;
 }
 .wxa-hint .wxa-btn { padding: 7px 12px; }
+.wxa-note { font-size: 12px; color: var(--wx-dim); margin: -2px 0 2px 2px; }
+.wxa-warn { color: #ffb27a; }
+.wxa-error { color: #ff8f7a; font-size: 12.5px; margin-top: 8px; }
+.wxa-input {
+  font: 14px/1.2 system-ui, 'Segoe UI', sans-serif; color: var(--wx-ink); background: rgba(0,0,0,0.3);
+  border: 1px solid var(--wx-edge); border-radius: 4px; padding: 8px 10px; width: 100%; box-sizing: border-box;
+}
+.wxa-input:focus { outline: none; border-color: var(--wx-orange); }
+.wxa-slots { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.wxa-slot {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center;
+  padding: 8px 10px; border: 1px solid var(--wx-edge); border-radius: 4px; background: rgba(255,255,255,0.03);
+}
+.wxa-slot-name { font-weight: 650; font-size: 13px; }
+.wxa-slot-label { font-size: 12px; color: var(--wx-dim); grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wxa-slot-actions { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; }
+.wxa-slot-actions .wxa-btn { padding: 7px 10px; }
+.wxa-mini { padding: 6px 10px !important; font-size: 12.5px !important; }
+.wxa-toast {
+  position: absolute; left: 50%; top: 70px; transform: translateX(-50%); pointer-events: none;
+  background: var(--wx-panel); border: 1px solid var(--wx-edge); border-left: 3px solid var(--wx-orange);
+  border-radius: 4px; padding: 8px 14px; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+}
+.wxa-corner { position: absolute; left: 12px; bottom: 12px; pointer-events: auto; }
+.wxa-corner .wxa-btn { padding: 8px 12px; background: var(--wx-panel); }
 `;
 
 export interface MenuItem {
@@ -137,6 +163,70 @@ export function MemoOverlay({ session }: { session: GameSession }) {
           <Buttons items={[{ label: 'File it', primary: true, onClick: close }]} />
         </Panel>
       </div>
+    </div>
+  );
+}
+
+/** A yes / no question over everything (the caller owns the state). */
+export function ConfirmDialog({
+  kicker,
+  heading,
+  children,
+  items,
+  onCancel,
+}: {
+  kicker: string;
+  heading: string;
+  children?: ComponentChildren;
+  items: MenuItem[];
+  onCancel: () => void;
+}) {
+  return (
+    <div class="wxa-backdrop" onClick={(e) => e.target === e.currentTarget && onCancel()}>
+      <Panel kicker={kicker} heading={heading}>
+        {children}
+        <Buttons items={[...items, { label: 'Cancel', onClick: onCancel }]} />
+      </Panel>
+    </div>
+  );
+}
+
+/** The launch pad is taken: recover or scrap what is on it before launching. */
+export interface PadPromptState {
+  blueprint: Blueprint;
+  occupants: VesselState[];
+}
+
+export function PadPrompt({
+  prompt,
+  onRecover,
+  onScrap,
+  onCancel,
+}: {
+  prompt: PadPromptState;
+  onRecover: () => void;
+  onScrap: () => void;
+  onCancel: () => void;
+}) {
+  const names = prompt.occupants.map((v) => v.name).join(', ');
+  return (
+    <div class="wxa">
+      <style>{APP_CSS}</style>
+      <ConfirmDialog
+        kicker="Launch Operations · Pad 1"
+        heading="The pad is occupied"
+        onCancel={onCancel}
+        items={[
+          { label: `Recover and launch ${prompt.blueprint.name}`, primary: true, onClick: onRecover },
+          { label: 'Scrap it and launch', onClick: onScrap },
+        ]}
+      >
+        <p>
+          {names} {prompt.occupants.length === 1 ? 'is' : 'are'} still standing on the pad. Facilities cannot
+          stack two rockets in one place, despite a memo requesting it.
+        </p>
+        <p class="wxa-dim wxa-small">Recover returns it to stores; scrapping writes it off.</p>
+      </ConfirmDialog>
     </div>
   );
 }

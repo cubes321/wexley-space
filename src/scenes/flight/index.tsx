@@ -15,7 +15,8 @@ import { Hud, type HudEvent, type HudModel } from '../../ui/hud/Hud';
 import { activeVessel, computeHud, type DialData, dialData, type HudData } from '../../ui/hud/hudData';
 import { createFlightAudio, type FlightAudio } from '../../audio';
 import { createFlightFx, type FlightFx, type FlightFrame } from '../../render/fx';
-import { FlightMenus, type FlightMenuActions, type FlightMenuModel } from './FlightMenus';
+import { FlightMenus, type FlightMenuActions, type FlightMenuModel, type LeaveTarget } from './FlightMenus';
+import { cycleTarget } from '../../app/programmeOps';
 
 /**
  * The flight scene: sky, the parent body's limb and launch pad, every vessel in this sphere of
@@ -28,6 +29,11 @@ import { FlightMenus, type FlightMenuActions, type FlightMenuModel } from './Fli
  * S5 adds the Esc menu (quicksave / quickload, recover, revert, main menu; the world is paused
  * while it is open), F5 / F9 quicksave / quickload, the flight-ended panel when the vessel is
  * lost, and a recover button once a vessel has landed back on the home world.
+ *
+ * S11: leaving the flight (Esc menu: Tracking station, Return to hub, Main menu) keeps a landed
+ * or orbiting vessel in the world and asks first when the vessel would be lost; `[` and `]`
+ * switch to the previous / next vessel within 2 km through `world.switchVessel`; the menus say
+ * plainly what "Revert to launch" brings back.
  *
  * Debug (console): `__wexFlight.setZoom(ppm)` sets the zoom instantly (useful when the browser
  * pane is hidden and easing barely advances), `__wexFlight.camera`, `__wexFlight.stats()`.
@@ -69,6 +75,7 @@ export function createScene(): Scene {
     menuOpen: signal(false),
     ended: signal(null),
     recoverHint: signal(null),
+    leaving: signal(null),
   };
   let pausedBeforeMenu = false;
   let lastRailsMessage = -Infinity;
@@ -104,9 +111,43 @@ export function createScene(): Scene {
   };
 
   /** Leave the scene: close the menu (restoring the pause flag) first. */
-  const leave = (to: 'flight' | 'builder' | 'start', params: Record<string, unknown> = {}) => {
+  const leave = (to: 'flight' | 'builder' | 'start' | 'hub' | 'tracking', params: Record<string, unknown> = {}) => {
+    menus.leaving.value = null;
     setMenu(false);
     ctx.scenes.goTo(to, params);
+  };
+
+  /** Stop flying: the vessel stays in the world (released), then go to the hub, tracking or menu. */
+  const leaveFlight = (to: LeaveTarget) => {
+    const d = ctx.session.departure();
+    const name = d.kind === 'none' ? '' : d.vessel.name;
+    ctx.session.leaveFlight();
+    const message =
+      d.kind === 'safe'
+        ? `${name} is ${d.how === 'landed' ? 'parked on the ground' : d.how === 'escape' ? 'on an escape trajectory' : 'in orbit'} and remains under management.`
+        : d.kind === 'doomed'
+          ? `${name} was left to its fate. A memo has been drafted.`
+          : undefined;
+    leave(to, { message, select: d.kind === 'none' ? undefined : d.vessel.id });
+  };
+
+  /** `[` / `]`: the previous / next vessel within 2 km, through the world's own switch rule. */
+  const switchVessel = (dir: 1 | -1) => {
+    if (menus.menuOpen.value || menus.ended.value || menus.leaving.value) return;
+    const state = ctx.world.state;
+    const from = state.vessels.find((v) => v.id === state.activeVesselId);
+    if (!from) return;
+    const target = cycleTarget(state, dir);
+    if (!target) {
+      say('No other vessel within 2 km to switch to.');
+      return;
+    }
+    if (ctx.world.switchVessel(target.id)) {
+      say(`Now flying ${target.name}.${from.situation === 'flight' ? ` ${from.name}'s throttle was cut.` : ''}`);
+      hudClock = Infinity;
+    } else {
+      say(`Switch to ${target.name} refused by Flight Operations.`);
+    }
   };
 
   const actions: FlightMenuActions = {
@@ -118,7 +159,7 @@ export function createScene(): Scene {
     quickload: () => {
       const text = ctx.session.quickload();
       if (text.startsWith('No ')) say(text);
-      else leave('flight', { message: text });
+      else leave(ctx.world.state.activeVesselId ? 'flight' : 'hub', { message: text });
     },
     revertToLaunch: () => {
       if (ctx.session.revertToLaunch()) leave('flight', { message: 'Reverted to launch. The previous attempt has been minuted.' });
@@ -127,14 +168,42 @@ export function createScene(): Scene {
       if (ctx.session.revertToBuilder()) leave('builder');
     },
     recover: () => {
-      if (ctx.session.recover()) leave('builder');
+      if (ctx.session.recover()) leave('hub');
     },
-    mainMenu: () => leave('start'),
-    toBuilder: () => leave('builder'),
+    leave: (to) => {
+      const d = ctx.session.departure();
+      if (d.kind === 'doomed') {
+        setMenu(false);
+        pausedBeforeLeave = ctx.paused;
+        ctx.paused = true;
+        menus.leaving.value = { to, vesselName: d.vessel.name, reason: d.reason };
+        return;
+      }
+      leaveFlight(to);
+    },
+    abandon: () => {
+      const l = menus.leaving.value;
+      if (!l) return;
+      ctx.paused = pausedBeforeLeave;
+      menus.leaving.value = null;
+      leaveFlight(l.to);
+    },
+    cancelLeave: () => {
+      if (!menus.leaving.value) return;
+      ctx.paused = pausedBeforeLeave;
+      menus.leaving.value = null;
+    },
     canRevertToLaunch: () => ctx.session.canRevertToLaunch,
     canRevertToBuilder: () => ctx.session.canRevertToBuilder,
     canRecover: () => ctx.session.canRecover,
+    revertNote: () => {
+      const n = ctx.session.launchVesselCount;
+      if (n === null) return null;
+      const others = n - 1;
+      return `Revert to launch puts the clock and every vessel back as they were at lift-off${others > 0 ? ` (${others} other vessel${others === 1 ? '' : 's'} included)` : ''}.`;
+    },
   };
+  let pausedBeforeLeave = false;
 
   const onKey = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -170,9 +239,12 @@ export function createScene(): Scene {
       if (typeof params.message === 'string') say(params.message);
       offs.push(
         ctx.input.on('escape', () => {
-          if (!menus.ended.value) setMenu(!menus.menuOpen.value);
+          if (menus.leaving.value) actions.cancelLeave();
+          else if (!menus.ended.value) setMenu(!menus.menuOpen.value);
         }),
       );
+      offs.push(ctx.input.on('prevVessel', () => switchVessel(-1)));
+      offs.push(ctx.input.on('nextVessel', () => switchVessel(1)));
       window.addEventListener('keydown', onKey);
       offs.push(() => window.removeEventListener('keydown', onKey));
 
@@ -275,6 +347,7 @@ export function createScene(): Scene {
 
     exit() {
       if (menus.menuOpen.value) ctx.paused = pausedBeforeMenu;
+      if (menus.leaving.value) ctx.paused = pausedBeforeLeave;
       for (const off of offs) off();
       offs.length = 0;
       render(null, mount.ui);

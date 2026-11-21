@@ -1,5 +1,6 @@
 import { Application, Container } from 'pixi.js';
 import { render, h } from 'preact';
+import { signal } from '@preact/signals';
 import type { Blueprint, ControlInput, SimEvent } from '../core/types';
 import { NEUTRAL_INPUT } from '../core/types';
 import { createWorld } from '../core/world';
@@ -10,7 +11,8 @@ import { FIXTURE_NAMES, loadFixture, type FixtureName } from './fixtures';
 import { SimLoop } from './loop';
 import { Autopilot } from './autopilot';
 import { GameSession } from './session';
-import { MemoOverlay } from './ui';
+import { AppOverlay } from './overlay';
+import type { PadPromptState } from './ui';
 import type { GameContext, Scene, SceneMount, SceneName } from './scene';
 import { SCENES } from './scenes';
 
@@ -18,9 +20,12 @@ import { SCENES } from './scenes';
  * Entry point: creates the renderer, the world, the scene manager and the game loop.
  *
  * URL parameters (for development and for sessions checking their work):
- *   ?scene=start|builder|flight|map   which scene to open (default: start, the title screen)
- *   &fixture=pad|orbit|transfer   replace the world with a static snapshot first
+ *   ?scene=start|hub|builder|flight|map|tracking   which scene to open (default: start)
+ *   &fixture=pad|orbit|transfer   replace the world with a static snapshot first (a test
+ *                                 world: never saved)
  *   &paused=1                     start with the simulation paused
+ * Without a fixture, hub / tracking / builder resume the programme on file (or start one);
+ * flight / map load the pad fixture.
  * Debug handle: window.__wex (see installDebug below).
  */
 
@@ -45,6 +50,8 @@ async function boot(): Promise<void> {
   const eventListeners = new Set<(e: SimEvent) => void>();
 
   let currentName: SceneName | null = null;
+  const sceneSignal = signal<SceneName | null>(null);
+  const padPrompt = signal<PadPromptState | null>(null);
   let currentScene: Scene | null = null;
   let currentMount: SceneMount | null = null;
 
@@ -64,6 +71,7 @@ async function boot(): Promise<void> {
     uiEl.appendChild(ui);
     currentMount = { layer, ui };
     currentName = name;
+    sceneSignal.value = name;
     currentScene = factory();
     currentScene.enter(ctx, currentMount, params);
   };
@@ -80,8 +88,13 @@ async function boot(): Promise<void> {
       },
       goTo,
       launch(blueprint: Blueprint) {
-        session.launchRocket(blueprint);
-        goTo('flight');
+        // Something still on the pad: ask whether to recover or scrap it first.
+        const occupants = session.padOccupants();
+        if (occupants.length > 0) {
+          padPrompt.value = { blueprint, occupants };
+          return;
+        }
+        launchNow(blueprint);
       },
     },
     session,
@@ -92,7 +105,14 @@ async function boot(): Promise<void> {
     paused: false,
   };
 
+  const launchNow = (blueprint: Blueprint): void => {
+    padPrompt.value = null;
+    session.launchRocket(blueprint);
+    goTo('flight');
+  };
+
   const dispatch = (events: SimEvent[]): void => {
+    if (events.length > 0) session.onEvents(events);
     for (const e of events) for (const cb of eventListeners) cb(e);
   };
 
@@ -107,16 +127,43 @@ async function boot(): Promise<void> {
   };
   if (fixtureParam) applyFixture(fixtureParam);
   else if (sceneParam === 'flight' || sceneParam === 'map') applyFixture('pad');
+  else if (sceneParam === 'hub' || sceneParam === 'tracking' || sceneParam === 'builder') {
+    if (!session.continueProgramme().ok) session.newProgramme('');
+  }
 
-  // --- App-level overlay (post-flight memo), above every scene's UI -------------------------------
+  // Autosave when the page is hidden or closed (never for a test world: the session skips those).
+  const saveOnHide = () => {
+    if (document.visibilityState === 'hidden') session.autosave('Page hidden');
+  };
+  document.addEventListener('visibilitychange', saveOnHide);
+  window.addEventListener('pagehide', () => session.autosave('Page closed'));
+
+  // --- App-level overlay (memo, pad prompt, builder exit), above every scene's UI ----------------
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:10;';
   uiEl.appendChild(overlay);
-  render(h(MemoOverlay, { session }), overlay);
+  render(
+    h(AppOverlay, {
+      session,
+      scene: sceneSignal,
+      padPrompt,
+      onPadChoice: (choice: 'recover' | 'scrap' | 'cancel') => {
+        const prompt = padPrompt.value;
+        padPrompt.value = null;
+        if (!prompt || choice === 'cancel') return;
+        session.clearPad(choice);
+        launchNow(prompt.blueprint);
+      },
+      toHub: () => goTo('hub'),
+    }),
+    overlay,
+  );
 
   // --- Autopilot (debug: fly the active rocket with the scripted-flight autopilot) ------------
   let autopilot: { pilot: Autopilot; mode: 'ascend' | 'descend' } | null = null;
   const sampleInput = (): ControlInput => {
+    // Hub and tracking station: only time warp reaches the world.
+    if (currentScene?.flightInput === false) return input.sampleWarpOnly();
     const kb = input.sample();
     if (!autopilot) return kb;
     const ap = autopilot.mode === 'ascend' ? autopilot.pilot.ascend(world) : autopilot.pilot.descend(world);
@@ -143,6 +190,10 @@ async function boot(): Promise<void> {
     },
     fixtures: FIXTURE_NAMES,
     session,
+    /** The running programme's name and statistics (null for a test world). */
+    get programme() {
+      return session.programme;
+    },
     /**
      * Let the scripted-flight autopilot fly the active vessel: 'ascend' (pad to orbit) or
      * 'descend' (from orbit: deorbit, re-enter, parachute). null hands control back.
@@ -162,7 +213,8 @@ async function boot(): Promise<void> {
     },
     /** Run n ticks immediately with neutral input (works while paused). */
     step(n = 1) {
-      for (let i = 0; i < n; i++) dispatch(loop.tick(world, NEUTRAL_INPUT));
+      const neutral = currentScene?.flightInput === false;
+      for (let i = 0; i < n; i++) dispatch(loop.tick(world, neutral ? input.sampleWarpOnly() : NEUTRAL_INPUT));
       session.observe();
       return world.state.ut;
     },
