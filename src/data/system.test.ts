@@ -66,11 +66,6 @@ describe('the roster', () => {
     }
   });
 
-  it('gives every atmosphere its own sky colour (the flight sky identifies the world by it)', () => {
-    const colours = bodies.filter((b) => b.atmosphere).map((b) => b.atmosphere!.colour);
-    expect(new Set(colours).size).toBe(colours.length);
-  });
-
   it('uses only original names', () => {
     expect(bodies.map((b) => b.name).sort()).toEqual(
       ['Bluster', 'Bombast', 'Brindle', 'Cinder', 'Gavel', 'Grist', 'Halden', 'Hush', 'Morrow', 'Ochre', 'Pip', 'Tassel', 'Veil'],

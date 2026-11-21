@@ -77,6 +77,8 @@ export function createScene(): Scene {
   };
   let pausedBeforeMenu = false;
   let lastRailsMessage = -Infinity;
+  /** The body the camera was last at: drawn on after the active vessel is gone. */
+  let lastBodyId: string | null = null;
 
   const say = (text: string) => {
     model.event.value = { text, seq: ++eventSeq };
@@ -294,14 +296,30 @@ export function createScene(): Scene {
         }
         fx.frame(fxFrame);
         audio.frame(fxFrame);
-        mount.layer.position.set(0, 0);
-        sky.draw(width, height, 0, 0, 0);
-        planet.container.visible = false;
-        vessels.container.visible = false;
+        // Keep the world where the camera last was (the crash plays out against the ground, not
+        // a black void), and keep the effects' shake.
+        const last = lastBodyId ? ctx.system.bodies[lastBodyId] : undefined;
+        if (last) {
+          camera.width = width;
+          camera.height = height;
+          const rot = screenRotation(camera);
+          const brightness = skyBrightness(last, altitudeAt(last, camera.centre)) * skyZoomFade(last, height / 2 / camera.ppm);
+          sky.draw(width, height, last, brightness, rot);
+          planet.container.visible = true;
+          planet.draw(camera, last, state.ut, ctx.system.launchSite, 1 - brightness);
+          vessels.container.visible = true;
+          vessels.draw(camera, state.vessels, null, last, realDt);
+        } else {
+          sky.draw(width, height, null, 0, 0);
+          planet.container.visible = false;
+          vessels.container.visible = false;
+        }
+        mount.layer.position.set(fx.shake.x, fx.shake.y);
         model.data.value = null;
         model.dial.value = null;
         return;
       }
+      lastBodyId = body.id;
       planet.container.visible = true;
       vessels.container.visible = true;
 
@@ -317,7 +335,7 @@ export function createScene(): Scene {
 
       const rot = screenRotation(camera);
       const brightness = skyBrightness(body, altitudeAt(body, camera.centre)) * skyZoomFade(body, height / 2 / camera.ppm);
-      sky.draw(width, height, body.atmosphere?.colour ?? 0, brightness, rot);
+      sky.draw(width, height, body, brightness, rot);
       planet.draw(camera, body, state.ut, ctx.system.launchSite, 1 - brightness);
       vessels.draw(camera, state.vessels, state.activeVesselId, body, realDt);
       fx.frame(fxFrame);
