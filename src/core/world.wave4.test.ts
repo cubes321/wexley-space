@@ -102,6 +102,15 @@ describe('vessels with a command part are never debris (item 2)', () => {
     expect(w.state.vessels[0].leftInFlight).toBeUndefined();
   });
 
+  it('the mark is dropped once the vessel left behind is no longer in flight', () => {
+    const w = orbitWorld();
+    const v = activeOf(w);
+    expect(v.situation).toBe('rails');
+    v.leftInFlight = true;
+    w.step(PHYSICS_DT, NEUTRAL_INPUT);
+    expect(activeOf(w).leftInFlight).toBeUndefined();
+  });
+
   it('released in the air with nobody flying, it is lost as before (the hub warns about this)', () => {
     const w = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
     w.spawnOnPad(STARTER_ROCKET);

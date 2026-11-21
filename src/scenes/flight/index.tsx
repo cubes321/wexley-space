@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { signal } from '@preact/signals';
 import type { GameContext, Scene, SceneMount } from '../../app/scene';
 import { altitudeAt } from '../../core/bodies/surface';
-import type { SimEvent, VesselState } from '../../core/types';
+import type { SimEvent, VesselState, WorldState } from '../../core/types';
 import { vesselBounds } from '../../core/vessel/massProps';
 import { Camera, MAX_PPM, screenRotation, STAR_UP_OFFSET } from '../../render/camera';
 import { PlanetRenderer } from '../../render/flight/planet';
@@ -42,6 +42,8 @@ const HUD_INTERVAL = 0.1;
 const RAILS_MESSAGE_GAP = 20;
 /** A landed vessel that has been at least this high (m) is offered for recovery. */
 const RECOVER_HINT_MIN_ALTITUDE = 100;
+/** Real seconds the crash of a vessel the player switched to is shown before control returns. */
+const RESUME_AFTER = 2;
 
 /** Zoom that shows the whole vessel at a comfortable size. */
 function fitZoom(v: VesselState, ctx: GameContext, height: number): number {
@@ -79,6 +81,18 @@ export function createScene(): Scene {
   let lastRailsMessage = -Infinity;
   /** The body the camera was last at: drawn on after the active vessel is gone. */
   let lastBodyId: string | null = null;
+  /** Real seconds without an active vessel while one left in flight could take over. */
+  let noVesselFor = 0;
+
+  /**
+   * A vessel the player switched away from in flight (`leftInFlight`, set by the world) that can
+   * be flown again now that the active vessel is gone: the flight's own vessel first.
+   */
+  const resumable = (state: WorldState): VesselState | undefined => {
+    const left = state.vessels.filter((x) => x.leftInFlight && x.situation === 'flight');
+    const rec = ctx.session.record;
+    return left.find((x) => x.id === rec?.vesselId) ?? left[0];
+  };
 
   const say = (text: string) => {
     model.event.value = { text, seq: ++eventSeq };
@@ -286,7 +300,17 @@ export function createScene(): Scene {
       };
 
       if (!v || !body) {
-        if (!menus.ended.value) {
+        // The vessel the player switched to is gone (a dropped stage crashed) but the one they
+        // left in flight is still flying: after a moment to watch the crash, hand control back.
+        const resume = menus.ended.value ? undefined : resumable(state);
+        if (resume) {
+          noVesselFor += realDt;
+          if (noVesselFor >= RESUME_AFTER && ctx.world.switchVessel(resume.id)) {
+            noVesselFor = 0;
+            hudClock = Infinity;
+            say(`Control returned to ${resume.name}. Its throttle was cut when you left it.`);
+          }
+        } else if (!menus.ended.value) {
           // A flight recorded for a vessel that no longer exists ended while this scene was not
           // up (for example in the map view).
           const rec = ctx.session.record;
@@ -320,6 +344,7 @@ export function createScene(): Scene {
         return;
       }
       lastBodyId = body.id;
+      noVesselFor = 0;
       planet.container.visible = true;
       vessels.container.visible = true;
 

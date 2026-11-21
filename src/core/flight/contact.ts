@@ -288,9 +288,11 @@ export function resolveTerrainContact(
     }
     return 'none';
   }
-  // The touchdown speed is the first contact's, not what is left after rocking or sliding.
-  if (v.touchdownSpeed === undefined) v.touchdownSpeed = contacts.reduce((m, c) => Math.max(m, c.speed), 0);
-  const impactSpeed = v.touchdownSpeed;
+  // The touchdown speed is the first contact's, not what is left after rocking or sliding. Only
+  // a point pressing into the ground starts a touchdown (not one leaving it, as at lift-off).
+  const contactSpeed = contacts.reduce((m, c) => Math.max(m, c.speed), 0);
+  if (v.touchdownSpeed === undefined && contacts.some((c) => c.normalSpeed < 0)) v.touchdownSpeed = contactSpeed;
+  const impactSpeed = v.touchdownSpeed ?? contactSpeed;
 
   // 1. Deployed legs take the touchdown first, if they can.
   const feet = contacts.filter((c) => c.foot && c.normalSpeed < 0);

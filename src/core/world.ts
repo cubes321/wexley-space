@@ -226,6 +226,8 @@ class FlightWorld implements World {
       if (!hit && !nodeHit && h <= 0) break; // no progress possible (should not happen)
     }
     this.dropMissedNodes();
+    // A vessel left in flight stops being one once it has landed or gone on rails.
+    for (const v of s.vessels) if (v.leftInFlight && v.situation !== 'flight') delete v.leftInFlight;
 
     // The mission clock starts at lift-off: a vessel that has never left the ground keeps
     // launchUt equal to the current time.

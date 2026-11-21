@@ -379,7 +379,8 @@ export interface VesselState {
   nodes?: ManeuverNode[];
   /**
    * Set by `World.switchVessel` when the player switches away from this vessel while it is in
-   * flight; cleared when it becomes the active vessel again. A vessel with a command part so
+   * flight; cleared when it becomes the active vessel again, lands or goes on rails. A vessel
+   * with a command part so
    * left is never removed as out-of-range debris, even after the vessel the player went to is
    * gone. Absent = false. (Wave 4, S13)
    */
