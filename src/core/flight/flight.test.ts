@@ -13,6 +13,7 @@ import { vesselFromBlueprint } from '../vessel/fromBlueprint';
 import { engineMassFlow, stageStats, vesselMassProps } from '../vessel/massProps';
 import { createWorld } from '../world';
 import { burnEngines } from './propulsion';
+import { stepFlight } from './integrate';
 import { placeOnSurface } from '../vessel/surfacePlacement';
 import {
   VOID_SYSTEM,
@@ -152,34 +153,40 @@ describe('on the pad', () => {
 });
 
 describe('orbit', () => {
-  it('a coasting vessel in the 80 km orbit fixture holds its altitude for 3 revolutions', { timeout: 120_000 }, () => {
-    const world = createWorld(HALDEN_SYSTEM, PART_CATALOGUE, loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE));
+  it('the integrator holds a coasting vessel in the 80 km orbit for 3 revolutions', { timeout: 120_000 }, () => {
+    // Integrated directly with stepFlight: the world itself would put this vessel on rails.
+    const state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+    const v = state.vessels[0];
+    v.situation = 'flight';
+    v.orbit = null;
+    const ctx = { system: HALDEN_SYSTEM, catalogue: PART_CATALOGUE, events: [] as SimEvent[] };
     const r0 = brindle.radius + 80_000;
     const period = 2 * Math.PI * Math.sqrt((r0 * r0 * r0) / brindle.mu);
     const steps = Math.ceil((3 * period) / PHYSICS_DT);
     let worst = 0;
     let swept = 0;
-    let lastAngle = Math.atan2(activeVessel(world)!.pos.y, activeVessel(world)!.pos.x);
+    let lastAngle = Math.atan2(v.pos.y, v.pos.x);
+    let ut = state.ut;
     for (let i = 0; i < steps; i++) {
-      world.step(PHYSICS_DT, NEUTRAL_INPUT);
+      expect(stepFlight(v, PHYSICS_DT, 0, ctx, ut)).toBe('flight');
+      ut += PHYSICS_DT;
       if (i % 30 === 0 || i === steps - 1) {
-        const v = activeVessel(world)!;
         worst = Math.max(worst, Math.abs(altitudeAt(brindle, v.pos) - 80_000));
         const a = Math.atan2(v.pos.y, v.pos.x);
         swept += wrapAngle(a - lastAngle);
         lastAngle = a;
       }
     }
-    expect(activeVessel(world)!.situation).toBe('flight');
     expect(worst).toBeLessThan(100);
     expect(swept / (2 * Math.PI)).toBeCloseTo(3, 2);
   });
 
-  it('switches rails vessels to flight on the first step', () => {
+  it('the world keeps a coasting vessel on rails', () => {
     const world = createWorld(HALDEN_SYSTEM, PART_CATALOGUE, loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE));
     const events = world.step(PHYSICS_DT, NEUTRAL_INPUT);
-    expect(events).toContainEqual({ type: 'situationChanged', ut: 600, vesselId: 'v1', from: 'rails', to: 'flight' });
-    expect(activeVessel(world)!.orbit).toBeNull();
+    expect(events.filter((e) => e.type === 'situationChanged')).toEqual([]);
+    expect(activeVessel(world)!.situation).toBe('rails');
+    expect(activeVessel(world)!.orbit).not.toBeNull();
   });
 });
 
@@ -479,9 +486,10 @@ describe('lift-off away from the flat pad', () => {
 });
 
 describe('the world', () => {
-  it('caps time warp at the physics-warp limit while there are no rails', () => {
+  it('caps time warp at the physics-warp limit while the active vessel is under thrust', () => {
     const world = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
     world.spawnOnPad(STARTER_ROCKET);
+    world.step(PHYSICS_DT, input({ stage: true, throttleSet: 1 }));
     for (let i = 0; i < 6; i++) world.step(PHYSICS_DT, input({ warpStep: 1 }));
     expect(world.state.warpIndex).toBe(MAX_PHYSICS_WARP_INDEX);
     world.state.warpIndex = 7;

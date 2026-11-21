@@ -51,7 +51,9 @@ const parachute: PartDef = {
   resources: {},
   crashTolerance: 10,
   cdA: 0.05,
-  parachute: { deployedCdA: 420, maxSafeSpeed: 250 },
+  // S5 retune (was 250): Intern One's upper stage falls at 250-390 m/s a few km up, so at 250 the
+  // chute could only open dangerously close to the ground.
+  parachute: { deployedCdA: 420, maxSafeSpeed: 400 },
   shape: {
     polys: [
       { points: trapezoid(0.6, 0.4, -0.15, 0.15), fill: PALETTE.orange },

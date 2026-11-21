@@ -1,6 +1,7 @@
 import type { Application, Container } from 'pixi.js';
 import type { Blueprint, PartCatalogue, SimEvent, StarSystem, World } from '../core/types';
 import type { InputManager } from '../input';
+import type { GameSession } from './session';
 
 /**
  * The scene contract. Owned by Session 0 (src/app is not edited during Wave 1).
@@ -9,7 +10,8 @@ import type { InputManager } from '../input';
  * folder exports `createScene(): Scene` from its index.ts.
  */
 
-export type SceneName = 'builder' | 'flight' | 'map';
+/** 'start' is the title screen (S5). */
+export type SceneName = 'start' | 'builder' | 'flight' | 'map';
 
 /** What a scene is given to draw into. Both are created on enter and destroyed on exit for you. */
 export interface SceneMount {
@@ -36,7 +38,12 @@ export interface GameContext {
   readonly scenes: SceneController;
   /** Subscribe to simulation events as they happen. Returns an unsubscribe function. */
   onSimEvent(cb: (event: SimEvent) => void): () => void;
-  /** Debug: when true the world is not stepped. */
+  /**
+   * Launch snapshots, quicksave / quickload, revert, recovery and the post-flight memo (S5).
+   * Scenes use it for the Esc menu; it replaces `world.state` wholesale when loading.
+   */
+  readonly session: GameSession;
+  /** When true the world is not stepped (debug, or a menu is open). */
   paused: boolean;
 }
 

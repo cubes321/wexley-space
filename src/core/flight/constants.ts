@@ -56,3 +56,44 @@ export const GROUND_FRICTION = 0.8;
 export const CONTACT_ITERATIONS = 4;
 /** Extra margin (m) above the highest terrain before contact checks are skipped. */
 export const CONTACT_SKIP_MARGIN = 50;
+
+// --- Rails, time warp and debris (S5) ------------------------------------------------------------
+
+/**
+ * A coasting vessel goes on rails only this far (m) above the rails floor (the atmosphere top or
+ * the terrain-clearance altitude, whichever is higher). It comes off rails exactly at the floor,
+ * so the margin stops a vessel that has just left rails from going straight back on.
+ */
+export const RAILS_ENTRY_MARGIN = 100;
+/** Largest attitude error (rad) from the SAS target for a vessel to go on rails. */
+export const RAILS_ATTITUDE_TOL = 0.02;
+/** Largest spin (rad/s) a vessel with SAS on may have to go on rails. */
+export const RAILS_SPIN_TOL = 0.01;
+
+/**
+ * Debris (any vessel the player is not flying) is simulated in `flight` only while it is within
+ * this distance (m) of the active vessel and cannot go on rails; otherwise it is put on rails or,
+ * if it is inside the atmosphere / below terrain clearance, removed.
+ */
+export const DEBRIS_RANGE = 2_000;
+
+/**
+ * Time warp eases down ahead of an event (SOI change, atmosphere entry, descent below terrain
+ * clearance): the rate drops until the event is at least this many ticks (1/60 s of wall-clock
+ * time each) away.
+ */
+export const WARP_LOOKAHEAD_TICKS = 30;
+/**
+ * Lowest altitude for each rails warp index (4 = 10x ... 9 = 100,000x), as height above the
+ * rails floor in units of the body's radius. Stops a low orbit being swept round in a few ticks.
+ */
+export const WARP_ALTITUDE_RADII: Readonly<Record<number, number>> = {
+  4: 0,
+  5: 0,
+  6: 0,
+  7: 0.15,
+  8: 0.5,
+  9: 2,
+};
+/** Safety cap on the events one `step` may process before it gives up for this call. */
+export const MAX_EVENTS_PER_STEP = 64;
