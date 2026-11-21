@@ -22,11 +22,20 @@ export interface FlightVoice {
   dispose(): void;
 }
 
-/** Voice level relative to the master volume. */
-const VOICE_GAIN = 0.9;
+/**
+ * The clips are recorded quietly (speech averaging about -26 dB, peaks near -5 dB), so they are
+ * boosted and then levelled by a compressor before the volume setting is applied. The boost is
+ * what makes the announcer carry over a running engine; the compressor keeps the peaks from clipping.
+ */
+const VOICE_BOOST = 3.2;
+/** Voice level relative to the master volume, after the boost and compressor. */
+const VOICE_GAIN = 1;
 
 interface Clips {
   ctx: AudioContext;
+  /** Where clip sources connect. */
+  input: GainNode;
+  /** Final gain: follows the volume and mute settings. */
   out: GainNode;
   buffers: Map<VoiceKey, AudioBuffer>;
   failed: VoiceKey[];
@@ -41,10 +50,19 @@ function clipUrl(key: VoiceKey): string {
 /** Fetch and decode every clip into the engine's context (once per page). */
 function loadClips(ctx: AudioContext): Clips {
   if (clips && clips.ctx === ctx) return clips;
+  // source -> boost -> compressor -> out (volume / mute) -> destination
+  const boost = ctx.createGain();
+  boost.gain.value = VOICE_BOOST;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.knee.value = 8;
+  comp.ratio.value = 8;
+  comp.attack.value = 0.003;
+  comp.release.value = 0.12;
   const out = ctx.createGain();
   out.gain.value = 0;
-  out.connect(ctx.destination);
-  const loaded: Clips = { ctx, out, buffers: new Map(), failed: [] };
+  boost.connect(comp).connect(out).connect(ctx.destination);
+  const loaded: Clips = { ctx, input: boost, out, buffers: new Map(), failed: [] };
   clips = loaded;
   for (const key of VOICE_KEYS) {
     fetch(clipUrl(key))
@@ -107,7 +125,7 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
     }
     const src = c.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(c.out);
+    src.connect(c.input);
     src.onended = () => {
       if (source === src) {
         source = null;
