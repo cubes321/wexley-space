@@ -14,7 +14,7 @@ import { engineIsp, engineThrust, fuelSourceIds, getPartDef, vesselMassProps } f
 import { elementsToState, isHyperbolic, orbitPeriod, stateToElements } from './conic';
 import { convertFrame } from './frames';
 import { predictPatches } from './patches';
-import { soiExitTime } from './soi';
+import { nextSoiTransition, soiExitTime } from './soi';
 
 /**
  * Manoeuvre nodes (Wave 3, S7): planned burns and what they do to the predicted trajectory.
@@ -92,6 +92,28 @@ export function nodeFrameOn(el: OrbitElements, mu: number, nodeUt: number): { pr
  */
 export function nodeBurnVector(sv: StateVector, mu: number, ut: number, node: ManeuverNode): Vec2 {
   const el = stateToElements(sv, mu, ut);
+  return burnVectorIn(nodeFrameOn(el, mu, node.ut), node);
+}
+
+/** How many patches nodeBurnVectorAhead looks through to find the node's (Wave 4, S13). */
+const NODE_AHEAD_PATCHES = 6;
+
+/**
+ * The world delta-v vector of a node, right even when the vessel will change sphere of influence
+ * before it (Wave 4, S13): if the current conic leaves its SOI before `node.ut`, the node frame is
+ * taken from the patched prediction at the node's time, around whichever body the vessel will be
+ * near then (as the map draws it). Frames differ only by a translation, so the vector is the same
+ * world direction in the vessel's current frame. Without an SOI change in between (and if the node
+ * lies beyond the prediction, past an impact for instance) this is exactly nodeBurnVector.
+ */
+export function nodeBurnVectorAhead(system: StarSystem, bodyId: BodyId, sv: StateVector, ut: number, node: ManeuverNode): Vec2 {
+  const mu = system.bodies[bodyId].mu;
+  const el = stateToElements(sv, mu, ut);
+  if (node.ut > ut && nextSoiTransition(system, bodyId, el, ut, node.ut)) {
+    const patches = predictPatches(system, bodyId, sv, ut, NODE_AHEAD_PATCHES);
+    const p = patches.find((q) => node.ut >= q.startUt && node.ut < q.endUt);
+    if (p) return burnVectorIn(nodeFrameOn(p.elements, system.bodies[p.bodyId].mu, node.ut), node);
+  }
   return burnVectorIn(nodeFrameOn(el, mu, node.ut), node);
 }
 

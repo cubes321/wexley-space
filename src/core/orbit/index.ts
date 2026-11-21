@@ -53,6 +53,7 @@ export {
   nodeDeltaV,
   nodeFrameOn,
   nodeBurnVector,
+  nodeBurnVectorAhead,
   polarAngle,
   vesselPropulsion,
   burnTime,

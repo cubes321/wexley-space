@@ -14,7 +14,7 @@ import type {
 import { WARP_RATES } from '../../core/types';
 import { aeroLoads } from '../../core/flight/aerothermal';
 import { fuelSourceIds, getPartDef, vesselMassProps } from '../../core/vessel/massProps';
-import { nodeBurnVector, nodeTiming, vesselPropulsion } from '../../core/orbit';
+import { nodeBurnVector, nodeBurnVectorAhead, nodeTiming, vesselPropulsion } from '../../core/orbit';
 
 /**
  * Everything the flight HUD shows, derived from the world state in one pure function so it can
@@ -100,12 +100,17 @@ export interface HudNode {
   fromRadialOut: number | null;
 }
 
-/** The node readout for a vessel at time `ut`, or null without a node. */
-export function hudNode(v: VesselState, body: BodyDef, catalogue: PartCatalogue, ut: number): HudNode | null {
+/**
+ * The node readout for a vessel at time `ut`, or null without a node. Given the `system`, the
+ * burn direction for a node beyond a sphere-of-influence change comes from the patched
+ * prediction, as SAS 'node' aims it.
+ */
+export function hudNode(v: VesselState, body: BodyDef, catalogue: PartCatalogue, ut: number, system?: StarSystem): HudNode | null {
   const node = v.nodes?.[0];
   if (!node) return null;
   const t = nodeTiming(node, vesselPropulsion(v, catalogue));
-  const b = nodeBurnVector({ pos: v.pos, vel: v.vel }, body.mu, ut, node);
+  const sv = { pos: v.pos, vel: v.vel };
+  const b = system ? nodeBurnVectorAhead(system, body.id, sv, ut, node) : nodeBurnVector(sv, body.mu, ut, node);
   const hasDir = Math.hypot(b.x, b.y) > 1e-9 && Math.hypot(v.pos.x, v.pos.y) > 0;
   return {
     deltaV: t.deltaV,
@@ -195,7 +200,7 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
     stages: stageRows(v, catalogue),
     propellant: propellantRows(v, catalogue),
     velocityFrame: velocityFrameFor(body, altitude),
-    node: hudNode(v, body, catalogue, state.ut),
+    node: hudNode(v, body, catalogue, state.ut, system),
     inAir: inAtmosphere(body, altitude),
     dynamicPressure: loads.dynamicPressure,
     skinTemp: loads.skinTemp,

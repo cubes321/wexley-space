@@ -251,7 +251,7 @@ class FlightWorld implements World {
     if (v.sasMode === 'hold' && (input.sasCycle || input.sasMode === 'hold')) v.sasTarget = v.angle;
     if (v.sasMode === 'node' && modeBefore !== 'node') {
       // Point at the node; with none, hold the current attitude.
-      v.sasTarget = nodeAttitude(v, body, s.ut) ?? v.angle;
+      v.sasTarget = nodeAttitude(v, body, s.ut, this.system) ?? v.angle;
     }
 
     if (v.situation === 'rails') {
@@ -388,7 +388,7 @@ class FlightWorld implements World {
   private updateNodeAttitudes(): void {
     for (const v of this.state.vessels) {
       if (v.sasMode !== 'node' || !v.nodes || v.nodes.length === 0) continue;
-      const a = nodeAttitude(v, this.body(v), this.state.ut);
+      const a = nodeAttitude(v, this.body(v), this.state.ut, this.system);
       if (a !== null) v.sasTarget = a;
     }
   }

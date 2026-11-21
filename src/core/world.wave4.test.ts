@@ -8,6 +8,8 @@ import { MAX_PHYSICS_WARP_INDEX, NEUTRAL_INPUT, PHYSICS_DT, WARP_RATES } from '.
 import { createWorld, hasCommandPart } from './world';
 import { DEBRIS_RANGE } from './flight/constants';
 import { landerBlueprint } from './flight/testHelpers';
+import { nodeAttitude } from './flight/control';
+import { predictPatches } from './orbit';
 import { defaultLegStage, vesselFromBlueprint } from './vessel/fromBlueprint';
 
 /** Wave 4 (S13): backlog items in the world. */
@@ -212,5 +214,45 @@ describe('World vessel methods (item 5)', () => {
     expect(events.filter((e) => e.type === 'vesselRemoved')).toEqual([]);
     w.releaseActiveVessel(); // nothing to release: harmless
     expect(w.state.vessels).toHaveLength(1);
+  });
+});
+
+describe('SAS node direction beyond a sphere-of-influence change (item 17)', () => {
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+  it('aims at the burn as it will be once in the new SOI, not along the current conic', () => {
+    const w = createWorld(HALDEN_SYSTEM, PART_CATALOGUE, loadFixture('transfer', HALDEN_SYSTEM, PART_CATALOGUE));
+    const v = activeOf(w);
+    const patches = predictPatches(HALDEN_SYSTEM, v.parentBodyId, { pos: v.pos, vel: v.vel }, w.state.ut, 4);
+    const inPip = patches.find((p) => p.bodyId === 'pip')!;
+    expect(inPip).toBeDefined();
+    // A capture burn some way into Pip's SOI: retrograde with a little radial.
+    const nodeUt = inPip.startUt + 0.6 * (Math.min(inPip.endUt, inPip.startUt + 20_000) - inPip.startUt);
+    w.setManeuverNodes(v.id, [{ id: 'n1', ut: nodeUt, prograde: -150, radial: 20 }]);
+    const brindle = HALDEN_SYSTEM.bodies.brindle;
+    const ahead = nodeAttitude(activeOf(w), brindle, w.state.ut, HALDEN_SYSTEM)!;
+    const conicOnly = nodeAttitude(activeOf(w), brindle, w.state.ut)!;
+
+    // Coast into Pip's SOI the way the world does it.
+    let ticks = 0;
+    while (activeOf(w).parentBodyId === 'brindle' && ticks++ < 100_000) {
+      const idx = w.state.warpIndex;
+      w.step(idx <= MAX_PHYSICS_WARP_INDEX ? PHYSICS_DT : PHYSICS_DT * WARP_RATES[idx], input({ warpStep: idx < WARP_RATES.length - 1 ? 1 : 0 }));
+    }
+    const there = activeOf(w);
+    expect(there.parentBodyId).toBe('pip');
+    expect(w.state.ut).toBeLessThan(nodeUt);
+    const truth = nodeAttitude(there, HALDEN_SYSTEM.bodies.pip, w.state.ut, HALDEN_SYSTEM)!;
+    expect(Math.abs(wrap(ahead - truth))).toBeLessThan(0.01);
+    // The old aim (Brindle's conic carried on to the node time) is well off.
+    expect(Math.abs(wrap(conicOnly - truth))).toBeGreaterThan(0.1);
+  });
+
+  it('with no SOI change before the node it is the same as before', () => {
+    const w = orbitWorld();
+    const v = activeOf(w);
+    w.setManeuverNodes(v.id, [{ id: 'n1', ut: w.state.ut + 900, prograde: 100, radial: -10 }]);
+    const body = HALDEN_SYSTEM.bodies.brindle;
+    expect(nodeAttitude(activeOf(w), body, w.state.ut, HALDEN_SYSTEM)).toBe(nodeAttitude(activeOf(w), body, w.state.ut));
   });
 });
