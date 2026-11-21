@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Autopilot, telemetry } from '../src/app/autopilot';
+import { Autopilot, telemetry, type AutopilotPhase } from '../src/app/autopilot';
 import { GameSession, memoryStore } from '../src/app/session';
 import { SimLoop } from '../src/app/loop';
 import { cloneState, isCrewed } from '../src/core/save';
@@ -148,7 +148,7 @@ describe('a space programme with several vessels (scripted)', () => {
 
     // --- Bring the first one home and recover it -------------------------------------------------------
     const pilot = new Autopilot(HALDEN_SYSTEM, PART_CATALOGUE);
-    pilot.phase = 'orbit';
+    pilot.phase = 'orbit' as AutopilotPhase; // start the descent from orbit
     let ticks = 0;
     while (pilot.phase !== 'landed' && pilot.phase !== 'lost' && ticks++ < 60 * 60 * 60) {
       const v = active(w)!;

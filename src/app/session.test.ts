@@ -208,7 +208,7 @@ describe('game session: flights and the fleet', () => {
   });
 
   it('leaving a stable vessel keeps it; leaving one in the air warns, and the world loses it', () => {
-    const { world, session } = setup();
+    const { world, session, store } = setup();
     session.newProgramme('L');
     session.launchRocket(STARTER_ROCKET);
     expect(session.departure()).toMatchObject({ kind: 'safe', how: 'landed' });
@@ -218,9 +218,17 @@ describe('game session: flights and the fleet', () => {
     session.observe();
     session.leaveFlight();
     expect(session.canRevertToLaunch).toBe(false);
-    for (let i = 0; i < 3; i++) session.onEvents(world.step(PHYSICS_DT, NEUTRAL_INPUT));
+    for (let i = 0; i < 3; i++) {
+      session.onEvents(world.step(PHYSICS_DT, NEUTRAL_INPUT));
+      session.observe();
+    }
     expect(world.state.vessels).toEqual([]);
     expect(session.programme?.stats.vesselsLost).toBe(1);
+    // The autosave is written after the world has removed it, so the loss is on file.
+    const auto = JSON.parse(store.data.get(STORAGE_KEYS.auto)!);
+    expect(auto.world.vessels).toEqual([]);
+    expect(auto.programme.stats.vesselsLost).toBe(1);
+    expect(auto.label).toMatch(/abandoned/);
   });
 
   it('fly, rename and terminate vessels from the tracking station', () => {

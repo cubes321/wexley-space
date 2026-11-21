@@ -91,6 +91,8 @@ export class GameSession {
   /** Ids of crewed vessels as of the last observe(), to count losses. */
   private crewed = new Set<VesselId>();
   private lastAutosave = -Infinity;
+  /** An autosave to write after the next world step (once an abandoned vessel is gone). */
+  private pendingAutosave: string | null = null;
 
   constructor(
     private readonly world: World,
@@ -154,6 +156,7 @@ export class GameSession {
     this.memo.value = null;
     this.crewed.clear();
     this.lastAutosave = -Infinity;
+    this.pendingAutosave = null;
     this.bump();
   }
 
@@ -409,6 +412,11 @@ export class GameSession {
     if (this.programme) observeStats(this.programme.stats, s, this.world.system, this.world.catalogue);
     this.crewed.clear();
     for (const v of s.vessels) if (isCrewed(v, this.world.catalogue)) this.crewed.add(v.id);
+    if (this.pendingAutosave) {
+      const reason = this.pendingAutosave;
+      this.pendingAutosave = null;
+      this.autosave(reason);
+    }
   }
 
   /** Sim events, before observe(): losses and the landing autosave. */
@@ -519,7 +527,12 @@ export class GameSession {
     const d = this.departure();
     releaseActiveVessel(this.world);
     this.clearFlight();
-    this.autosave(d.kind === 'safe' ? `${d.vessel.name} left ${d.how === 'landed' ? 'landed' : 'in orbit'}` : 'Back at the hub');
+    if (d.kind === 'doomed') {
+      // The world removes it on the next step; save after that, so the loss is on file.
+      this.pendingAutosave = `${d.vessel.name} abandoned`;
+    } else {
+      this.autosave(d.kind === 'safe' ? `${d.vessel.name} left ${d.how === 'landed' ? 'landed' : 'in orbit'}` : 'Back at the hub');
+    }
     this.bump();
   }
 

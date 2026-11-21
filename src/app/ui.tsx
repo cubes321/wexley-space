@@ -93,7 +93,7 @@ export const APP_CSS = `
   background: var(--wx-panel); border: 1px solid var(--wx-edge); border-left: 3px solid var(--wx-orange);
   border-radius: 4px; padding: 8px 14px; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,0.35);
 }
-.wxa-corner { position: absolute; left: 12px; bottom: 12px; pointer-events: auto; }
+.wxa-corner { position: absolute; left: 50%; transform: translateX(-50%); bottom: 46px; pointer-events: auto; }
 .wxa-corner .wxa-btn { padding: 8px 12px; background: var(--wx-panel); }
 `;
 

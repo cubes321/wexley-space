@@ -37,7 +37,12 @@ export function pickTextFile(): Promise<string | null> {
 }
 
 export function exportFilename(programmeName: string): string {
-  const slug = programmeName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'programme';
+  const slug =
+    programmeName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .replace(/^wexley-/, '') || 'programme';
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   return `wexley-${slug}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
