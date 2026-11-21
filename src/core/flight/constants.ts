@@ -43,22 +43,27 @@ export const PARACHUTE_DEPLOY_TIME = 1.5;
 // --- Terrain contact ----------------------------------------------------------------------------------
 
 /**
- * Largest angle (rad) between the nose and local vertical for a touchdown to count as
- * "upright". An upright, survivable touchdown snaps straight into `landed`.
- */
-export const LAND_MAX_TILT = 0.35;
-/**
- * A vessel touching the ground but NOT upright is pushed out of the terrain with an inelastic
- * impulse (so it topples). Once its centre of mass moves slower than this relative to the
- * ground (m/s) and it turns slower than LAND_REST_SPIN relative to the ground (rad/s), it settles
- * into `landed` where it lies, keeping its tilt.
+ * A vessel touching the ground is pushed out of the terrain with inelastic impulses (so it rocks,
+ * slides or topples). Once its centre of mass moves slower than this relative to the ground
+ * (m/s), it turns slower than LAND_REST_SPIN relative to the ground (rad/s), and its support is
+ * stable, it settles into `landed` as it stands, keeping its tilt. (S9: there is no longer an
+ * "upright enough" snap.)
  */
 export const LAND_REST_SPEED = 0.3;
 export const LAND_REST_SPIN = 0.05;
+/** Half the baseline (m) over which the terrain slope under a contact point is measured. */
+export const SLOPE_BASELINE = 1.0;
+/** Points within this height (m) of the terrain count as supporting a vessel at rest. */
+export const SUPPORT_SLOP = 0.05;
+/**
+ * The centre of mass must lie at least this far (m, horizontally) inside the outermost support
+ * points for a vessel to settle; closer to the edge it is balanced, not standing.
+ */
+export const SUPPORT_MARGIN = 0.02;
 /** Friction coefficient for the toppling contact impulse. */
 export const GROUND_FRICTION = 0.8;
 /** Sequential-impulse passes over the contact points per sub-step. */
-export const CONTACT_ITERATIONS = 4;
+export const CONTACT_ITERATIONS = 12;
 /** Extra margin (m) above the highest terrain before contact checks are skipped. */
 export const CONTACT_SKIP_MARGIN = 50;
 
