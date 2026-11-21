@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HALDEN_SYSTEM, LAUNCH_SITE_ANGLE } from '../../data/system';
+import type { BodyDef, TerrainDef } from '../types';
 import { airDensity, airPressure } from './atmosphere';
 import {
   bodyRotationAngle,
@@ -41,6 +42,31 @@ describe('terrain', () => {
       worst = Math.max(worst, Math.abs(terrainHeight(brindle, a + step) - terrainHeight(brindle, a)) / 20);
     }
     expect(worst).toBeLessThan(0.15);
+  });
+});
+
+describe('craters and terraces on TerrainDef (Wave 4)', () => {
+  // Plain TerrainDef values, no TerrainDetail cast: the fields live in types.ts now.
+  const withTerrain = (id: string, terrain: TerrainDef): BodyDef => ({ ...brindle, id, terrain });
+  const base: TerrainDef = { ...brindle.terrain!, flatSites: [] };
+
+  it('craters and terraces change the terrain and keep it within [0, maxHeight]', () => {
+    const plain = withTerrain('w4-plain', base);
+    const cratered = withTerrain('w4-craters', { ...base, craters: { count: 60, minRadius: 2_000, maxRadius: 20_000, depth: 0.08 } });
+    const terraced = withTerrain('w4-terraces', { ...base, terraces: 4 });
+    let craterDiff = 0;
+    let terraceDiff = 0;
+    for (let i = 0; i < 2000; i++) {
+      const a = (i / 2000) * 2 * Math.PI;
+      craterDiff = Math.max(craterDiff, Math.abs(terrainHeight(cratered, a) - terrainHeight(plain, a)));
+      terraceDiff = Math.max(terraceDiff, Math.abs(terrainHeight(terraced, a) - terrainHeight(plain, a)));
+      for (const b of [cratered, terraced]) {
+        expect(terrainHeight(b, a)).toBeGreaterThanOrEqual(0);
+        expect(terrainHeight(b, a)).toBeLessThanOrEqual(base.maxHeight);
+      }
+    }
+    expect(craterDiff).toBeGreaterThan(10);
+    expect(terraceDiff).toBeGreaterThan(10);
   });
 });
 

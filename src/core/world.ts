@@ -20,6 +20,8 @@ import { clamp, wrapAngle } from './math/vec2';
 import { vesselFromBlueprint } from './vessel/fromBlueprint';
 import { placeOnSurface } from './vessel/surfacePlacement';
 import { fireNextStage } from './vessel/staging';
+import { advanceDeployment } from './vessel/legs';
+import { getPartDef } from './vessel/massProps';
 import { stepFlight, stepLanded, type StepContext } from './flight/integrate';
 import {
   attitudeDemand,
@@ -34,7 +36,13 @@ import {
   railsFloorAltitude,
   type RailsEvent,
 } from './flight/rails';
-import { DEBRIS_RANGE, MAX_EVENTS_PER_STEP, WARP_ALTITUDE_RADII, WARP_LOOKAHEAD_TICKS } from './flight/constants';
+import {
+  DEBRIS_RANGE,
+  MAX_EVENTS_PER_STEP,
+  PARACHUTE_DEPLOY_TIME,
+  WARP_ALTITUDE_RADII,
+  WARP_LOOKAHEAD_TICKS,
+} from './flight/constants';
 import { nodeAttitude } from './flight/control';
 import {
   componentsIn,
@@ -114,6 +122,13 @@ const PHYSICS_CAP = WARP_RATES[MAX_PHYSICS_WARP_INDEX] * PHYSICS_DT;
 export const SWITCH_RANGE = 2000;
 
 export const WARP_REFUSED_PREFIX = 'refused: ';
+/** Longest vessel name renameVessel keeps (characters). */
+export const VESSEL_NAME_MAX = 40;
+
+/** Does this vessel carry a command part (pod or probe core)? Such vessels are never debris. */
+export function hasCommandPart(v: VesselState, catalogue: PartCatalogue): boolean {
+  return v.parts.some((p) => getPartDef(catalogue, p.defId).category === 'command');
+}
 
 /** Highest warp index the altitude allows (rails warp only above the rails floor). */
 export function maxWarpForAltitude(body: BodyDef, altitude: number): number {
@@ -289,7 +304,7 @@ class FlightWorld implements World {
         if (alt <= railsFloorAltitude(body)) return 'too close to the ground';
         return 'vessel in flight';
       }
-      if (v.situation === 'flight') return 'debris in flight nearby';
+      if (v.situation === 'flight') return hasCommandPart(v, this.catalogue) ? 'another vessel in flight' : 'debris in flight nearby';
     }
     return null;
   }
@@ -454,6 +469,9 @@ class FlightWorld implements World {
       const r = v.id === s.activeVesselId ? rotate : 0;
       if (v.situation === 'rails') {
         propagateRails(v, this.body(v), t1, h);
+        // Legs and parachutes keep unfolding while coasting (flight and landed steps do it in
+        // stepFlight / stepLanded).
+        advanceDeployment(v.parts, this.catalogue, h, PARACHUTE_DEPLOY_TIME);
         continue;
       }
       const body = this.body(v);
@@ -482,6 +500,17 @@ class FlightWorld implements World {
     const a = this.active();
     if (!a || a === v || a.parentBodyId !== v.parentBodyId) return false;
     return Math.hypot(a.pos.x - v.pos.x, a.pos.y - v.pos.y) < DEBRIS_RANGE;
+  }
+
+  /**
+   * Is this unattended vessel in flight kept although it is out of range of the active vessel?
+   * Only one with a command part, while the player flies another vessel (a dropped stage, say)
+   * or after the player switched away from it in flight (so it survives that stage crashing).
+   * Released to the hub in the air with nobody flying, it is lost as before.
+   */
+  private keepsFlying(v: VesselState): boolean {
+    if (!hasCommandPart(v, this.catalogue)) return false;
+    return !!this.active() || v.leftInFlight === true;
   }
 
   /** Handle a rails event at state.ut. Returns true if the step should end here. */
@@ -524,7 +553,7 @@ class FlightWorld implements World {
         if (canEnterRails(v, body, this.catalogue, { rotate, checkAttitude: true })) enterRails(v, body, s.ut, events);
       } else if (canEnterRails(v, body, this.catalogue, { rotate: 0, checkAttitude: false })) {
         enterRails(v, body, s.ut, events);
-      } else if (!this.nearActive(v)) {
+      } else if (!this.nearActive(v) && !this.keepsFlying(v)) {
         this.removeDebris(v, 'debris out of range', events);
       }
     }
@@ -550,10 +579,37 @@ class FlightWorld implements World {
         Math.hypot(target.pos.x - current.pos.x, target.pos.y - current.pos.y) <= SWITCH_RANGE;
       if (!near) return false;
       current.throttle = 0;
+      current.leftInFlight = true;
     }
+    delete target.leftInFlight;
     s.activeVesselId = vesselId;
     s.warpIndex = 0;
     return true;
+  }
+
+  renameVessel(vesselId: VesselId, name: string): boolean {
+    const v = this.state.vessels.find((x) => x.id === vesselId);
+    const clean = name.trim().slice(0, VESSEL_NAME_MAX);
+    if (!v || !clean) return false;
+    v.name = clean;
+    return true;
+  }
+
+  removeVessel(vesselId: VesselId, reason: string): SimEvent | null {
+    const s = this.state;
+    if (!s.vessels.some((v) => v.id === vesselId)) return null;
+    const wasActive = s.activeVesselId === vesselId;
+    this.removeVessels(new Set([vesselId]));
+    if (wasActive) s.warpIndex = 0;
+    return { type: 'vesselRemoved', ut: s.ut, vesselId, reason };
+  }
+
+  releaseActiveVessel(): void {
+    const s = this.state;
+    const v = this.active();
+    if (v) v.throttle = 0;
+    s.activeVesselId = null;
+    s.warpIndex = 0;
   }
 
   spawnOnPad(blueprint: Blueprint): VesselId {

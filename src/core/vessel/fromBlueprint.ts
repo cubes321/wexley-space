@@ -1,5 +1,21 @@
-import type { Blueprint, PartCatalogue, VesselId, VesselState } from '../types';
+import type { Blueprint, BlueprintPart, PartCatalogue, VesselId, VesselState } from '../types';
 import { getPartDef } from './massProps';
+
+/**
+ * The stage a landing leg left at -1 (blueprints saved before legs could be staged, Wave 3)
+ * deploys in, following the builder's default: with the last parachutes, or, with no staged
+ * parachute, in a stage of its own after everything else.
+ */
+export function defaultLegStage(parts: readonly BlueprintPart[], catalogue: PartCatalogue): number {
+  let lastChute = -1;
+  let last = -1;
+  for (const p of parts) {
+    if (p.stage < 0) continue;
+    last = Math.max(last, p.stage);
+    if (getPartDef(catalogue, p.defId).parachute) lastChute = Math.max(lastChute, p.stage);
+  }
+  return lastChute >= 0 ? lastChute : last + 1;
+}
 
 /**
  * Turn a builder Blueprint into a live vessel with full tanks. Position, velocity, attitude and
@@ -15,6 +31,8 @@ export function vesselFromBlueprint(
   if (!bp.parts.some((p) => p.id === bp.rootId)) {
     throw new Error(`Blueprint "${bp.name}" has no root part ${bp.rootId}`);
   }
+  const isLeg = (p: BlueprintPart) => !!getPartDef(catalogue, p.defId).landingLeg;
+  const legStage = bp.parts.some((p) => p.stage < 0 && isLeg(p)) ? defaultLegStage(bp.parts, catalogue) : -1;
   return {
     id,
     name: bp.name,
@@ -35,7 +53,7 @@ export function vesselFromBlueprint(
       parentId: p.parentId,
       pos: { x: p.pos.x, y: p.pos.y },
       flip: p.flip,
-      stage: p.stage,
+      stage: p.stage < 0 && isLeg(p) ? legStage : p.stage,
       resources: { ...getPartDef(catalogue, p.defId).resources },
       active: false,
     })),

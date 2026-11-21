@@ -31,23 +31,11 @@ const TERRAIN_FREQS = [3, 7, 13, 29, 61, 127, 257, 521, 1049, 2099, 4201];
 const TERRAIN_ROUGHNESS = 0.85;
 
 /**
- * Optional terrain features beyond `TerrainDef` (Wave 3, S8). They are opt-in: a terrain
- * without them (Brindle, Pip) takes exactly the original arithmetic path. Declared here rather
- * than in `types.ts` (frozen during the wave); bodies in `src/data/system.ts` use this type.
+ * Craters and terraces (Wave 3, S8) are optional `TerrainDef` fields (folded into `types.ts` in
+ * Wave 4). They are opt-in: a terrain without them (Brindle, Pip) takes exactly the original
+ * arithmetic path. `TerrainDetail` is kept as an alias so older imports still work.
  */
-export interface TerrainDetail extends TerrainDef {
-  /** Impact craters cut into the natural terrain: bowls with a raised rim, flat where the bowl
-   *  reaches the datum. Radii in metres along the surface. */
-  craters?: {
-    count: number;
-    minRadius: number;
-    maxRadius: number;
-    /** Bowl depth as a fraction of the crater radius (about 0.05-0.1). */
-    depth: number;
-  };
-  /** Quantise the terrain into this many flat-topped steps with steeper risers (mesas). */
-  terraces?: number;
-}
+export type TerrainDetail = TerrainDef;
 
 interface Crater {
   /** Body-fixed surface angle of the centre. */
@@ -70,7 +58,7 @@ interface TerrainTable {
 }
 const terrainTables = new Map<string, TerrainTable>();
 
-function buildCraters(body: BodyDef, detail: TerrainDetail): { craters: Crater[]; bins: number[][] } {
+function buildCraters(body: BodyDef, detail: TerrainDef): { craters: Crater[]; bins: number[][] } {
   const spec = detail.craters;
   const bins: number[][] = [];
   const craters: Crater[] = [];
@@ -105,7 +93,7 @@ function terrainTable(body: BodyDef): TerrainTable {
     const rng = makeRng(body.terrain?.seed ?? 0);
     const raw = TERRAIN_FREQS.map((k) => 1 / Math.pow(k, roughness));
     const total = raw.reduce((a, b) => a + b, 0);
-    const extra = body.terrain ? buildCraters(body, body.terrain as TerrainDetail) : { craters: [], bins: [] };
+    const extra = body.terrain ? buildCraters(body, body.terrain) : { craters: [], bins: [] };
     table = {
       amps: raw.map((a) => a / total),
       phases: TERRAIN_FREQS.map(() => rng() * 2 * Math.PI),
@@ -155,13 +143,12 @@ function rawTerrainHeight(body: BodyDef, surfaceAngle: number): number {
   for (let i = 0; i < TERRAIN_FREQS.length; i++) {
     sum += amps[i] * Math.sin(TERRAIN_FREQS[i] * surfaceAngle + phases[i]);
   }
-  const detail = terrain as TerrainDetail;
-  if (!detail.terraces && table.craters.length === 0) {
+  if (!terrain.terraces && table.craters.length === 0) {
     // The original path, unchanged (Brindle, Pip): sum is in [-1, 1]; map to [0, maxHeight].
     return terrain.maxHeight * 0.5 * (1 + sum);
   }
   let f = 0.5 * (1 + sum);
-  if (detail.terraces) f = terrace(Math.min(1, Math.max(0, f)), detail.terraces);
+  if (terrain.terraces) f = terrace(Math.min(1, Math.max(0, f)), terrain.terraces);
   const h = terrain.maxHeight * f + (table.craters.length ? craterOffset(table, surfaceAngle) : 0);
   return Math.min(terrain.maxHeight, Math.max(0, h));
 }

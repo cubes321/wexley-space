@@ -1,5 +1,4 @@
-import type { TerrainDetail } from '../core/bodies/surface';
-import type { BodyDef, OrbitElements, StarSystem } from '../core/types';
+import type { BodyDef, OrbitElements, StarSystem, TerrainDef } from '../core/types';
 
 /**
  * The Halden system. All names and worlds are original to Wexley Space Corporation.
@@ -119,7 +118,7 @@ interface SolidBody {
   rotationPeriod: number | null;
   rotationAtEpoch: number;
   atmosphere: BodyDef['atmosphere'];
-  terrain: TerrainDetail;
+  terrain: TerrainDef;
   colour: number;
 }
 
