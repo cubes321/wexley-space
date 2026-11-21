@@ -3,8 +3,11 @@ import { altitudeAt, terrainClearanceAltitude } from '../core/bodies/surface';
 import { apoapsisRadius, periapsisRadius, stateToElements } from '../core/orbit';
 import { railsFloorRadius } from '../core/flight/rails';
 import { isCrewed } from '../core/save/programme';
+import { vesselMassProps } from '../core/vessel/massProps';
+import { GEN_PER_TICK, GEN_REFRESH_INTERVAL, pruneGenerated, topUpGenerated, type GenMeta } from './data/generatedContracts';
+import { formatDays, formatKm, formatKmRange, formatTonnes } from './data/generatedText';
 import { MILESTONES } from './data/milestones';
-import { transact } from './economy';
+import { distanceFromLaunchSite, transact } from './economy';
 import type { CareerContext, CareerEvent, CareerNotice, CareerResult, CareerState } from './types';
 
 /**
@@ -39,10 +42,24 @@ export type ContractCondition =
   | { kind: 'orbit'; body: BodyId }
   /** Be inside `body`'s sphere of influence. */
   | { kind: 'soi'; body: BodyId }
-  /** Touch down on `body` in one piece (on the home world: after flying, not standing on the pad). */
-  | { kind: 'landed'; body: BodyId }
-  /** Be recovered on the home world. */
-  | { kind: 'recovered' };
+  /**
+   * Touch down on `body` in one piece (on the home world: after flying, not standing on the pad).
+   * With `minMass`: the landed vessel weighs at least that much (kg), propellant included.
+   */
+  | { kind: 'landed'; body: BodyId; minMass?: number }
+  /** Be recovered on the home world; with `within`, no further than that from the launch site (m, along the surface). */
+  | { kind: 'recovered'; within?: number }
+  /**
+   * Be on a stable orbit of `body` whose periapsis and apoapsis altitudes (m above the datum) each
+   * lie inside their window, limits included. With `hold` (game seconds): stay inside the windows
+   * that long without a break. (S16)
+   */
+  | { kind: 'orbitWindow'; body: BodyId; peMin: number; peMax: number; apMin: number; apMax: number; hold?: number }
+  /**
+   * Pass within `maxAlt` metres of `body`'s datum: be that low now, or be outbound on a path whose
+   * periapsis was that low (so a pass at high time warp, between two looks, still counts). (S16)
+   */
+  | { kind: 'closeApproach'; body: BodyId; maxAlt: number };
 
 export interface ContractDef {
   id: string;
@@ -67,6 +84,8 @@ export interface ContractDef {
   sequence?: boolean;
   /** Contract ids that must be completed before this one is offered. */
   requires?: string[];
+  /** Generated contracts: the generator's notes (template, body, what it proves). */
+  gen?: GenMeta;
 }
 
 export type ContractStatus = 'offered' | 'active' | 'completed' | 'failed' | 'declined';
@@ -91,10 +110,23 @@ export interface ContractEntry {
   progress: ConditionProgress[];
   /** Sequence contracts only: how far each vessel has got. */
   vessels?: { vesselId: VesselId; name: string; step: number; uts: number[] }[];
+  /** Generated offers: when the offer is withdrawn if not signed. */
+  expiresUt?: number;
+  /**
+   * Generated contracts only count what happens after signing. On the first look after signing,
+   * the vessels already meeting each condition are written down here (one list per condition);
+   * such a vessel counts for that condition only once it has been seen not meeting it, or by a
+   * fresh event (entering a sphere of influence, a touchdown, a recovery). Absent until that look.
+   */
+  baseline?: VesselId[][];
+  /** Hold conditions: since when each vessel has been holding (`cond` is the condition index). */
+  holds?: { vesselId: VesselId; cond: number; since: number }[];
 }
 
 export interface ContractsState {
   list: ContractEntry[];
+  /** Game time of the next timed refresh of generated offers; absent = due now (older saves). */
+  nextGenUt?: number;
 }
 
 /** Game seconds before a declined or failed milestone is offered again (one Brindle day). */
@@ -136,7 +168,8 @@ export function readContractsState(raw: unknown): ContractsState {
     if (e.def.sequence && !Array.isArray(e.vessels)) e.vessels = [];
     list.push(e);
   }
-  return { list };
+  const next = (r as { nextGenUt?: unknown }).nextGenUt;
+  return typeof next === 'number' && Number.isFinite(next) ? { list, nextGenUt: next } : { list };
 }
 
 export function findContract(career: CareerState, id: string): ContractEntry | undefined {
@@ -172,7 +205,35 @@ export function refreshOffers(career: CareerState, ut: number, milestones: Contr
     }
     if (!quiet) notices.push({ kind: 'contract', text: `New contract on offer: ${def.title}.`, contractId: def.id });
   }
+  // Generated contracts (S16): tidy the board and fill it up to the cap.
+  pruneGenerated(career, ut);
+  const made = topUpGenerated(career, ut);
+  if (!quiet && made.length > 0) {
+    notices.push({
+      kind: 'contract',
+      text: made.length === 1 ? `New contract on offer: ${made[0].def.title}.` : `Mission Control has ${made.length} new contracts on offer.`,
+      contractId: made.length === 1 ? made[0].id : undefined,
+    });
+  }
   return notices;
+}
+
+/** Is the timed refresh of generated offers due? */
+export function generatorDue(career: CareerState, ut: number): boolean {
+  return ut >= (career.contracts.nextGenUt ?? -Infinity);
+}
+
+/**
+ * The timed refresh of generated offers (every `GEN_REFRESH_INTERVAL` of game time): withdraw
+ * expired offers and add a few new ones. Quiet on purpose: at high warp it runs often, and the
+ * board is there to be read. Changes `career`. Returns true if the board changed.
+ */
+export function refreshGenerated(career: CareerState, ut: number): boolean {
+  const ids = career.contracts.list.map((c) => c.id).join();
+  pruneGenerated(career, ut);
+  topUpGenerated(career, ut, GEN_PER_TICK);
+  career.contracts.nextGenUt = ut + GEN_REFRESH_INTERVAL;
+  return career.contracts.list.map((c) => c.id).join() !== ids;
 }
 
 // --- Player actions ---------------------------------------------------------------------------------
@@ -243,12 +304,24 @@ export function spaceAltitude(body: BodyDef): number {
   return body.atmosphere ? body.atmosphere.height : terrainClearanceAltitude(body);
 }
 
+const elementsOf = (v: VesselState, body: BodyDef, ut: number) => (v.situation === 'rails' && v.orbit ? v.orbit : stateToElements({ pos: v.pos, vel: v.vel }, body.mu, ut));
+
 /** Is the vessel on a stable orbit of its parent body right now? */
 export function onStableOrbit(v: VesselState, body: BodyDef, ut: number): boolean {
   if (v.situation === 'landed') return false;
-  const el = v.situation === 'rails' && v.orbit ? v.orbit : stateToElements({ pos: v.pos, vel: v.vel }, body.mu, ut);
+  const el = elementsOf(v, body, ut);
   if (!(el.a > 0) || el.e >= 1) return false;
   return periapsisRadius(el) > railsFloorRadius(body) && apoapsisRadius(el) < body.soiRadius;
+}
+
+/** Are these apsis altitudes (m above the datum) inside an orbit window? Limits included. */
+export function inOrbitWindow(peAlt: number, apAlt: number, w: { peMin: number; peMax: number; apMin: number; apMax: number }): boolean {
+  return peAlt >= w.peMin && peAlt <= w.peMax && apAlt >= w.apMin && apAlt <= w.apMax;
+}
+
+/** The vessel's whole mass (kg), propellant included. */
+export function vesselMass(v: VesselState, ctx: CareerContext): number {
+  return vesselMassProps(v.parts, ctx.catalogue).mass;
 }
 
 /**
@@ -259,14 +332,30 @@ export function meets(cond: ContractCondition, v: VesselState | undefined, facts
   const has = (kind: Fact['kind'], body?: BodyId) => facts.some((f) => f.kind === kind && (body === undefined || f.body === body));
   switch (cond.kind) {
     case 'recovered':
-      return has('recovered');
+      return has('recovered') && (cond.within === undefined || (!!v && distanceFromLaunchSite(v, ctx, ut) <= cond.within));
     case 'soi':
       return has('soi', cond.body) || (!!v && v.parentBodyId === cond.body);
     case 'landed': {
+      if (cond.minMass !== undefined && (!v || vesselMass(v, ctx) < cond.minMass)) return false;
       if (has('landed', cond.body)) return true;
       // State alone is enough away from home; on the home world it must be a touchdown (the
       // pad does not count), which only the 'landed' event shows.
       return !!v && v.situation === 'landed' && v.parentBodyId === cond.body && cond.body !== ctx.system.launchSite.bodyId;
+    }
+    case 'orbitWindow': {
+      const body = ctx.system.bodies[cond.body];
+      if (!v || !body || v.parentBodyId !== cond.body || !onStableOrbit(v, body, ut)) return false;
+      const el = elementsOf(v, body, ut);
+      return inOrbitWindow(periapsisRadius(el) - body.radius, apoapsisRadius(el) - body.radius, cond);
+    }
+    case 'closeApproach': {
+      const body = ctx.system.bodies[cond.body];
+      if (!v || !body || v.parentBodyId !== cond.body || v.situation === 'landed') return false;
+      if (altitudeAt(body, v.pos) <= cond.maxAlt) return true;
+      // Between two looks (high warp) the closest point may have been passed: count a vessel
+      // heading out again whose periapsis was low enough.
+      const outbound = v.pos.x * v.vel.x + v.pos.y * v.vel.y > 0;
+      return outbound && periapsisRadius(elementsOf(v, body, ut)) - body.radius <= cond.maxAlt;
     }
     default: {
       if (!v || v.parentBodyId !== cond.body || v.situation === 'landed') return false;
@@ -292,9 +381,17 @@ export function describeCondition(cond: ContractCondition, ctx: CareerContext): 
     case 'soi':
       return cond.body === ctx.system.rootId ? `Escape into ${name(cond.body)}'s sphere of influence` : `Enter ${name(cond.body)}'s sphere of influence`;
     case 'landed':
-      return `Land on ${name(cond.body)}`;
+      return cond.minMass !== undefined ? `Land a vessel of at least ${formatTonnes(cond.minMass)} on ${name(cond.body)}` : `Land on ${name(cond.body)}`;
     case 'recovered':
-      return `Recover the vessel on ${name(ctx.system.launchSite.bodyId)}`;
+      return cond.within !== undefined
+        ? `Be recovered within ${formatKm(cond.within)} of the launch site`
+        : `Recover the vessel on ${name(ctx.system.launchSite.bodyId)}`;
+    case 'orbitWindow': {
+      const w = `periapsis ${formatKmRange(cond.peMin, cond.peMax)}, apoapsis ${formatKmRange(cond.apMin, cond.apMax)}`;
+      return cond.hold ? `Hold an orbit of ${name(cond.body)} (${w}) for ${formatDays(cond.hold)}` : `Orbit ${name(cond.body)}: ${w}`;
+    }
+    case 'closeApproach':
+      return `Pass within ${formatKm(cond.maxAlt)} of ${name(cond.body)}`;
   }
 }
 
@@ -315,6 +412,69 @@ function candidates(state: WorldState, facts: Fact[], ctx: CareerContext, extra?
   return out;
 }
 
+/**
+ * Generated contracts only: take the after-signing baseline on the first look at the whole world
+ * after signing (a recovery seen before that waits for it). Then let go of vessels in the
+ * baseline that no longer meet their condition. Returns false while there is no baseline yet.
+ */
+function baselineTaken(c: ContractEntry, cands: Candidate[], ctx: CareerContext, ut: number, wholeWorld: boolean): boolean {
+  const conds = c.def.conditions;
+  if (!c.baseline) {
+    if (!wholeWorld) return false;
+    c.baseline = conds.map((cond) => cands.filter((k) => meets(cond, k.v, [], ctx, ut)).map((k) => k.id));
+    return true;
+  }
+  c.baseline = c.baseline.map((ids, i) =>
+    ids.filter((id) => {
+      const k = cands.find((x) => x.id === id);
+      return !k || meets(conds[i], k.v, [], ctx, ut);
+    }),
+  );
+  return true;
+}
+
+/** A fresh event that satisfies the condition this frame (it happened after signing, whatever the baseline). */
+function freshEvent(cond: ContractCondition, facts: Fact[]): boolean {
+  switch (cond.kind) {
+    case 'soi':
+      return facts.some((f) => f.kind === 'soi' && f.body === cond.body);
+    case 'landed':
+      return facts.some((f) => f.kind === 'landed' && f.body === cond.body);
+    case 'recovered':
+      return facts.some((f) => f.kind === 'recovered');
+    default:
+      return false;
+  }
+}
+
+/**
+ * Does this candidate count for condition `i` of this contract now (meets it, and not held back
+ * by the baseline)? In a sequence only the first step is held back: a vessel past it has already
+ * done something after signing, so what it does next is new too.
+ */
+function counts(c: ContractEntry, i: number, k: Candidate, ctx: CareerContext, ut: number): boolean {
+  const cond = c.def.conditions[i];
+  if (!meets(cond, k.v, k.facts, ctx, ut)) return false;
+  if (c.def.sequence && i > 0) return true;
+  return !c.baseline?.[i]?.includes(k.id) || freshEvent(cond, k.facts);
+}
+
+/** Track holds for a condition with `hold`; returns the hold that has lasted long enough, if any. */
+function advanceHold(c: ContractEntry, i: number, hold: number, cands: Candidate[], ctx: CareerContext, ut: number): { vesselId: VesselId; since: number } | undefined {
+  const holds = (c.holds ??= []);
+  for (const k of cands) {
+    const at = holds.findIndex((h) => h.vesselId === k.id && h.cond === i);
+    if (counts(c, i, k, ctx, ut)) {
+      if (at < 0) holds.push({ vesselId: k.id, cond: i, since: ut });
+    } else if (at >= 0) {
+      holds.splice(at, 1);
+    }
+  }
+  // A long warp may jump past the deadline: only time held before it counts.
+  const end = c.def.deadline !== undefined && c.acceptedUt !== undefined ? Math.min(ut, c.acceptedUt + c.def.deadline) : ut;
+  return holds.find((h) => h.cond === i && end - h.since >= hold);
+}
+
 /** Advance one active contract with what the candidates show. Returns true if it changed. */
 function advance(c: ContractEntry, cands: Candidate[], ctx: CareerContext, ut: number, notices: CareerNotice[]): boolean {
   const conds = c.def.conditions;
@@ -322,9 +482,19 @@ function advance(c: ContractEntry, cands: Candidate[], ctx: CareerContext, ut: n
   if (!c.def.sequence) {
     conds.forEach((cond, i) => {
       if (c.progress[i].done) return;
-      const hit = cands.find((k) => meets(cond, k.v, k.facts, ctx, ut));
+      let hit: { id: VesselId; name: string } | undefined;
+      let when = ut;
+      if (cond.kind === 'orbitWindow' && cond.hold) {
+        const h = advanceHold(c, i, cond.hold, cands, ctx, ut);
+        if (h) {
+          hit = { id: h.vesselId, name: cands.find((k) => k.id === h.vesselId)?.name ?? h.vesselId };
+          when = h.since + cond.hold;
+        }
+      } else {
+        hit = cands.find((k) => counts(c, i, k, ctx, ut));
+      }
       if (!hit) return;
-      c.progress[i] = { done: true, vesselId: hit.id, vesselName: hit.name, ut };
+      c.progress[i] = { done: true, vesselId: hit.id, vesselName: hit.name, ut: when };
       changed = true;
       if (conds.length > 1) notices.push({ kind: 'contract', text: `${c.def.title}: ${describeCondition(cond, ctx).toLowerCase()} (${hit.name}).`, contractId: c.id, vesselId: hit.id });
     });
@@ -335,7 +505,7 @@ function advance(c: ContractEntry, cands: Candidate[], ctx: CareerContext, ut: n
     let rec = vessels.find((x) => x.vesselId === k.id);
     const step0 = rec?.step ?? 0;
     let step = step0;
-    while (step < conds.length && meets(conds[step], k.v, k.facts, ctx, ut)) step++;
+    while (step < conds.length && counts(c, step, k, ctx, ut)) step++;
     if (step === step0) continue;
     if (!rec) {
       rec = { vesselId: k.id, name: k.name, step: 0, uts: [] };
@@ -389,11 +559,12 @@ function fail(career: CareerState, c: ContractEntry, ut: number, notices: Career
 }
 
 /** Run every active contract against these candidates; complete and fail as due; refresh offers. */
-function runContracts(career: CareerState, cands: Candidate[], ctx: CareerContext, ut: number): CareerNotice[] {
+function runContracts(career: CareerState, cands: Candidate[], ctx: CareerContext, ut: number, wholeWorld: boolean): CareerNotice[] {
   const notices: CareerNotice[] = [];
   let completedAny = false;
   for (const c of career.contracts.list) {
     if (c.status !== 'active') continue;
+    if (c.def.kind === 'generated' && !baselineTaken(c, cands, ctx, ut, wholeWorld)) continue;
     advance(c, cands, ctx, ut, notices);
     if (c.progress.every((p) => p.done)) {
       complete(career, c, ut, notices);
@@ -402,7 +573,7 @@ function runContracts(career: CareerState, cands: Candidate[], ctx: CareerContex
       fail(career, c, ut, notices);
     }
   }
-  if (completedAny || career.contracts.list.some((c) => (c.status === 'declined' || c.status === 'failed') && ut >= (c.closedUt ?? 0) + REOFFER_DELAY)) {
+  if (completedAny || career.contracts.list.some((c) => c.def.kind === 'milestone' && (c.status === 'declined' || c.status === 'failed') && ut >= (c.closedUt ?? 0) + REOFFER_DELAY)) {
     notices.push(...refreshOffers(career, ut));
   }
   return notices;
@@ -413,8 +584,9 @@ function runContracts(career: CareerState, cands: Candidate[], ctx: CareerContex
  * Changes `career` (progress, payments). Returns what to tell the player.
  */
 export function observeContracts(career: CareerState, state: WorldState, events: readonly SimEvent[], ctx: CareerContext): CareerNotice[] {
-  if (!career.contracts.list.some((c) => c.status === 'active' || c.status === 'declined' || c.status === 'failed')) return [];
-  return runContracts(career, candidates(state, factsFrom(events), ctx), ctx, state.ut);
+  if (generatorDue(career, state.ut)) refreshGenerated(career, state.ut);
+  if (!career.contracts.list.some((c) => c.status === 'active' || (c.def.kind === 'milestone' && (c.status === 'declined' || c.status === 'failed')))) return [];
+  return runContracts(career, candidates(state, factsFrom(events), ctx), ctx, state.ut, true);
 }
 
 /**
@@ -426,11 +598,14 @@ export function contractEvent(career: CareerState, event: CareerEvent, ctx: Care
   if (event.type === 'recovered' && vessel) {
     const facts = factsFrom([event]);
     const cand: Candidate[] = isCrewed(vessel, ctx.catalogue) ? [{ v: vessel, id: vessel.id, name: vessel.name, facts }] : [];
-    notices = runContracts(career, cand, ctx, event.ut);
+    notices = runContracts(career, cand, ctx, event.ut, false);
   }
   // The vessel is gone either way: its progress through any sequence goes with it.
   for (const c of career.contracts.list) {
-    if (c.status !== 'active' || !c.vessels?.some((x) => x.vesselId === event.vesselId)) continue;
+    if (c.status !== 'active') continue;
+    if (c.holds) c.holds = c.holds.filter((h) => h.vesselId !== event.vesselId);
+    if (c.baseline) c.baseline = c.baseline.map((ids) => ids.filter((x) => x !== event.vesselId));
+    if (!c.vessels?.some((x) => x.vesselId === event.vesselId)) continue;
     c.vessels = c.vessels.filter((x) => x.vesselId !== event.vesselId);
     syncSequenceProgress(c);
   }
