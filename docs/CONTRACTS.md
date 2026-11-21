@@ -94,6 +94,12 @@ file is silent, ask in your final report rather than guessing silently.
 Ownership for S7-S11 is the table in `docs/sessions/WAVE3.md` (it supersedes the Wave 1 and 2
 tables above, which are history). `src/core/types.ts` stays frozen except the marked S9 region.
 
+**Wave 4**
+
+Ownership for Wave 4a (S12, S13) is the table in `docs/sessions/WAVE4.md`; it supersedes the
+Wave 3 table. `src/core/types.ts` belongs to S13 for this wave (additive only). Career types
+live in `src/career`.
+
 ## Contract change log
 
 Record every change to `src/core/types.ts` or to a fixed function signature here, with the

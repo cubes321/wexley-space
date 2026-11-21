@@ -137,9 +137,13 @@ deorbit and land under parachute; and the scripted-flight test does the same hea
   autosave slots.
 
 ### Wave 4 — Milestone 3 "The Corporation" (career)
-Space-centre hub; funds and part costs; contracts from Wexley's board; a tech tree unlocking
-parts; science experiments per body and situation; employee roster with portraits; guided first
-missions as the tutorial.
+Design and session split: `docs/sessions/WAVE4.md`. Career is a second mode beside sandbox:
+funds and part prices, milestone then generated contracts, science and a tech tree, a crew
+roster, all in deadpan corporate voice; no bankruptcy game-over and no real-time timers.
+- Wave 4a: S12 career foundation (model, money, milestone contracts, Mission Control, builder
+  prices, seams for 4b) and S13 backlog and polish, in parallel.
+- Wave 4b (briefs after 4a): tech tree and science; crew and guided first missions; generated
+  contracts and balance.
 
 ### Later, unscheduled
 Docking and stations, re-entry heating, rovers, communications range, data-driven mod parts,
