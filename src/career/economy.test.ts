@@ -158,7 +158,11 @@ describe('the bridging allocation', () => {
     world.spawnOnPad(STARTER_ROCKET);
     expect(observe(c, world.state, [], HALDEN_SYSTEM, PART_CATALOGUE)).toEqual([]);
     expect(c.funds).toBe(0);
+    // Not flown any more, but still on the pad: it could be recovered for 95%, so no allocation.
     world.state.activeVesselId = null;
+    expect(observe(c, world.state, [], HALDEN_SYSTEM, PART_CATALOGUE)).toEqual([]);
+    // Gone (scrapped): now the board steps in.
+    world.state.vessels = [];
     const n = observe(c, world.state, [], HALDEN_SYSTEM, PART_CATALOGUE);
     expect(n.map((x) => x.kind)).toEqual(['allocation']);
     expect(c.funds).toBe(20_000);

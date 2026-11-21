@@ -384,5 +384,40 @@ describe('game session: career mode (S12)', () => {
     expect(memo.title).toBe('Incident report');
     expect(memo.lines.join(' ')).toMatch(/Money out: launch §19,900\. Net for the flight: −§19,900/);
   });
+
+  it('no bridging allocation while a rocket parked on the pad could be recovered (no money from parking)', () => {
+    const { session } = setup();
+    session.newProgramme('Career', 'career');
+    session.career!.funds = 19_900 + 3_000; // after launch: 3,000, below the cheapest useful rocket
+    const before = session.career!.funds;
+    expect(session.launchRocket(STARTER_ROCKET).ok).toBe(true);
+    session.leaveFlight(); // back to the hub: nothing is being flown, the rocket stays on the pad
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(0);
+    expect(session.career!.funds).toBe(3_000);
+    session.clearPad('recover');
+    expect(session.career!.funds).toBeLessThan(before); // 3,000 + 95% of 19,900
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(0); // 21,905 on hand: not broke
+    // With nothing left to recover and too little money, the board does step in.
+    session.career!.funds = 100;
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(1);
+    expect(session.career!.funds).toBe(20_000);
+  });
+
+  it("recovering a flight resumed from the tracking station quotes the original launch cost", () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.leaveFlight();
+    expect(session.fly(id).ok).toBe(true);
+    session.leaveFlight();
+    expect(session.recoverById(id)).toBe(true);
+    const text = session.memo.value!.lines.join(' ');
+    expect(text).toContain('Original launch cost: §19,900');
+    expect(text).toMatch(/Money in: recovery refund §18,905\./);
+  });
 });
 

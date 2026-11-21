@@ -46,7 +46,9 @@ describe('the career model stays headless', () => {
     const sources = import.meta.glob(['./**/*.ts', '!./**/*.test.ts', '!./scenes/**'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const files = Object.entries(sources);
     expect(files.length).toBeGreaterThan(5);
-    for (const [f, src] of files) {
+    for (const [f, raw] of files) {
+      // Comments may mention anything ("a transfer window"); only code is checked.
+      const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
       expect(src, f).not.toMatch(/from '(pixi\.js|preact|@preact\/[^']+|preact\/[^']+)'/);
       expect(src, f).not.toMatch(/from '\.\.\/(app|render|ui|scenes|input)\//);
       expect(src, f).not.toMatch(/\b(window|document|Math\.random|Date\.now|performance)\b/);

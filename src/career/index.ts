@@ -104,12 +104,13 @@ const unlocked = (career: CareerState) => (defId: string) => tech.isPartUnlocked
 
 /**
  * Fold the world into the career: contract progress, science, crew; and, when nothing is being
- * flown, the bridging allocation if the programme is broke. Changes `career`.
+ * flown, the bridging allocation if the programme is broke (counting what could be recovered
+ * from the home world's surface; vessels in orbit do not hold it back). Changes `career`.
  */
 export function observe(career: CareerState, state: WorldState, events: readonly SimEvent[], system: StarSystem, catalogue: PartCatalogue): CareerNotice[] {
   const ctx: CareerContext = { system, catalogue };
   const notices = [...contracts.observeContracts(career, state, events, ctx), ...science.observeScience(career, state, events, ctx)];
-  if (state.activeVesselId === null) notices.push(...economy.bridgeIfBroke(career, ctx, state.ut, unlocked(career)));
+  if (state.activeVesselId === null) notices.push(...economy.bridgeIfBroke(career, ctx, state.ut, unlocked(career), economy.recoverableValue(state, ctx)));
   return notices;
 }
 

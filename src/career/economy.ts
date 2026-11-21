@@ -1,4 +1,4 @@
-import type { Blueprint, PartCatalogue, PartDef, Propellant, Resources, VesselId, VesselState } from '../core/types';
+import type { Blueprint, PartCatalogue, PartDef, Propellant, Resources, VesselId, VesselState, WorldState } from '../core/types';
 import { surfaceAngleAt } from '../core/bodies/surface';
 import { wrapAngle } from '../core/math/vec2';
 import { STARTER_ROCKET } from '../data/starterRocket';
@@ -200,12 +200,26 @@ const ALLOCATION_MEMOS = [
 ];
 
 /**
- * If funds cannot cover the cheapest useful rocket, top them up to the bridging target and say
- * so. Changes `career`. Call it only when nothing is being flown (at the hub, after a recovery or
- * a loss), so it never fires straight after an expensive launch.
+ * What could be recovered for money right now: the refunds of every vessel standing on the home
+ * world (a rocket left on the pad, a capsule that came down). Vessels in orbit or elsewhere do
+ * not count: getting them back takes a flight.
  */
-export function bridgeIfBroke(career: CareerState, ctx: CareerContext, ut: number, isUnlocked: (defId: string) => boolean): CareerNotice[] {
-  if (career.funds >= cheapestUsefulRocket(ctx, isUnlocked)) return [];
+export function recoverableValue(state: WorldState, ctx: CareerContext): number {
+  const home = ctx.system.launchSite.bodyId;
+  let total = 0;
+  for (const v of state.vessels) if (v.situation === 'landed' && v.parentBodyId === home) total += recoveryEstimate(v, ctx, state.ut).refund;
+  return total;
+}
+
+/**
+ * If funds, plus whatever could be recovered right now (`recoverable`), cannot cover the
+ * cheapest useful rocket, top funds up to the bridging target and say so. Changes `career`. Call
+ * it only when nothing is being flown (the hub, the tracking station), so it never fires
+ * straight after an expensive launch; and pass `recoverableValue(...)` so that a rocket parked
+ * on the pad cannot be recovered for a profit on top of the allocation.
+ */
+export function bridgeIfBroke(career: CareerState, ctx: CareerContext, ut: number, isUnlocked: (defId: string) => boolean, recoverable = 0): CareerNotice[] {
+  if (career.funds + recoverable >= cheapestUsefulRocket(ctx, isUnlocked)) return [];
   const amount = bridgingTarget(ctx.catalogue) - career.funds;
   if (amount <= 0) return [];
   const memo = ALLOCATION_MEMOS[Math.min(career.counters.allocations, ALLOCATION_MEMOS.length - 1)];
