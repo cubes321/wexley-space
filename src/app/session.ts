@@ -5,6 +5,9 @@ import * as career from '../career';
 import type { CareerNotice, CareerResult, CareerState, ProgrammeMode } from '../career';
 import { careerReportLines, moneyLines } from '../career/memo';
 import type { CareerPort } from '../career/port';
+import { crewHooks } from '../career/scenes/staff/crewHooks';
+import { tutorialFacts } from '../career/tutorial/facts';
+import { dismissHint, hintById, newTutorialState, readTutorialState, setTutorialOff, stepTutorial, type Hint, type TutorialState } from '../career/tutorial/hints';
 import {
   deserialize,
   isCrewed,
@@ -71,6 +74,8 @@ export interface SessionData {
   launch: RevertPoint | null;
   preLaunch: RevertPoint | null;
   record: FlightRecord | null;
+  /** Career mode: the onboarding memos' progress (S15). Kept out of the revert snapshots. */
+  tutorial?: TutorialState | null;
 }
 
 export type Result = { ok: true; message: string } | { ok: false; message: string };
@@ -111,6 +116,14 @@ export class GameSession {
   private lastAutosave = -Infinity;
   /** An autosave to write after the next world step (once an abandoned vessel is gone). */
   private pendingAutosave: string | null = null;
+  /** Career mode: the onboarding memos (null in sandbox and for a debug world). See `src/career/tutorial`. */
+  tutorial: TutorialState | null = null;
+  /** The onboarding memo on screen, or null. */
+  readonly hint = signal<Hint | null>(null);
+  /** The scene on screen (the app tells the session; the hints depend on it). */
+  private sceneName: string | null = null;
+  /** Career mode: who was aboard each vessel lost this session (for the incident report). */
+  private lostCrew = new Map<VesselId, string[]>();
 
   constructor(
     private readonly world: World,
@@ -144,6 +157,19 @@ export class GameSession {
 
   private get careerCtx(): career.CareerContext {
     return { system: this.world.system, catalogue: this.world.catalogue };
+  }
+
+  /** Career mode: the crew aboard a vessel, as "Name (Title)". */
+  private crewAboard(id: VesselId): string[] {
+    return this.career ? this.career.crew.roster.filter((m) => m.status === 'assigned' && m.vesselId === id).map((m) => `${m.name} (${m.title})`) : [];
+  }
+
+  /** The career loses a vessel: remember who was aboard for the memo, then tell the career. */
+  private loseVessel(id: VesselId, ut: number): void {
+    if (!this.career) return;
+    const aboard = this.crewAboard(id);
+    if (aboard.length) this.lostCrew.set(id, aboard);
+    this.toast(career.vesselLost(this.career, id, ut, this.careerCtx));
   }
 
   /** Show career notices as toasts. */
@@ -192,6 +218,7 @@ export class GameSession {
     const r = act(this.career, this.world.state.ut);
     if (r.ok) {
       this.toast(r.notices);
+      this.updateTutorial();
       this.autosave(reason);
     }
     this.bump();
@@ -210,6 +237,9 @@ export class GameSession {
     this.world.state = emptyWorldState();
     this.programme = newProgrammeMeta(name, this.home, mode);
     this.career = mode === 'career' ? career.newCareer(this.world.state.ut) : null;
+    this.tutorial = mode === 'career' ? newTutorialState() : null;
+    this.lostCrew.clear();
+    this.hint.value = null;
     this.toasts.value = [];
     this.careerEvents = [];
     this.saves.remove('quick'); // F9 must not load the previous programme
@@ -261,6 +291,9 @@ export class GameSession {
     this.launch = data.launch;
     this.preLaunch = data.preLaunch;
     this.record = data.record;
+    this.tutorial = c ? readTutorialState(data.tutorial) : null;
+    this.lostCrew.clear();
+    this.hint.value = null;
     this.memo.value = null;
     this.crewed.clear();
     this.lastAutosave = -Infinity;
@@ -284,7 +317,7 @@ export class GameSession {
   private readSessionData(app: unknown): SessionData {
     if (!isObject(app)) return { launch: null, preLaunch: null, record: null };
     const record = isObject(app.record) && typeof app.record.vesselId === 'string' ? (copy(app.record) as unknown as FlightRecord) : null;
-    return { launch: this.readRevertPoint(app.launch), preLaunch: this.readRevertPoint(app.preLaunch), record };
+    return { launch: this.readRevertPoint(app.launch), preLaunch: this.readRevertPoint(app.preLaunch), record, tutorial: app.tutorial === undefined ? null : readTutorialState(app.tutorial) };
   }
 
   /** Wave 2 kept `{ launch, preLaunch, record }` of bare version-1 saves under `wexley.session`. */
@@ -296,7 +329,7 @@ export class GameSession {
   }
 
   private sessionData(): SessionData {
-    return { launch: this.launch, preLaunch: this.preLaunch, record: this.record };
+    return { launch: this.launch, preLaunch: this.preLaunch, record: this.record, ...(this.tutorial ? { tutorial: this.tutorial } : {}) };
   }
 
   /** The running programme as a save. */
@@ -456,6 +489,8 @@ export class GameSession {
     this.preLaunch = this.revertPoint('Before launch');
     const removed = clearLaunchSite(this.world);
     if (this.programme) this.programme.stats.vesselsTerminated += removed.length;
+    // Anything still on the pad is scrapped where it stands: its crew walk back to their desks.
+    if (this.career) for (const id of removed) this.toast([...crewHooks.standDown(this.career, id), ...career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx)]);
     const id = this.world.spawnOnPad(blueprint);
     if (this.programme) this.programme.stats.flightsLaunched++;
     const v = this.world.state.vessels.find((x) => x.id === id)!;
@@ -519,6 +554,8 @@ export class GameSession {
   adoptCurrentState(): void {
     this.programme = null;
     this.career = null;
+    this.tutorial = null;
+    this.hint.value = null;
     this.toasts.value = [];
     this.careerEvents = [];
     this.launch = this.revertPoint('Fixture');
@@ -557,6 +594,7 @@ export class GameSession {
       const events = this.careerEvents;
       this.careerEvents = [];
       const notices = career.observe(this.career, s, events, this.world.system, this.world.catalogue);
+      crewHooks.observe(this.career, s, events, this.careerCtx);
       if (notices.length > 0) {
         this.toast(notices);
         if (notices.some((n) => n.kind === 'contract' || n.kind === 'allocation')) this.autosave(notices[0].text, false);
@@ -566,6 +604,7 @@ export class GameSession {
     }
     this.crewed.clear();
     for (const v of s.vessels) if (isCrewed(v, this.world.catalogue)) this.crewed.add(v.id);
+    this.updateTutorial();
     if (this.pendingAutosave) {
       const reason = this.pendingAutosave;
       this.pendingAutosave = null;
@@ -578,7 +617,7 @@ export class GameSession {
     let changed = false;
     if (this.career) this.careerEvents.push(...events);
     for (const e of events) {
-      if (e.type === 'vesselRemoved' && this.career) this.toast(career.vesselLost(this.career, e.vesselId, e.ut, this.careerCtx));
+      if (e.type === 'vesselRemoved' && this.career) this.loseVessel(e.vesselId, e.ut);
       if (e.type === 'vesselRemoved' && this.crewed.has(e.vesselId)) {
         this.crewed.delete(e.vesselId);
         if (this.programme) this.programme.stats.vesselsLost++;
@@ -622,6 +661,7 @@ export class GameSession {
     // A flight picked up again from the tracking station has no launch in this record: the
     // career's flight account still knows what the launch cost.
     const account = this.career?.economy.flights.find((f) => f.vesselId === id);
+    const crewNames = this.crewAboard(id).map((n) => n.replace(/ \(.*\)$/, ''));
     if (this.career) this.toast(career.recovered(this.career, v, this.world.state.ut, this.careerCtx));
     if (!recoverVessel(this.world, id)) return false;
     if (this.programme && crewed) this.programme.stats.vesselsRecovered++;
@@ -635,6 +675,7 @@ export class GameSession {
             lines: [`${name} has been collected from the field and returned to stores.`, 'Logistics would like it known that they were not consulted.'],
             signoff: 'Facilities Management.',
           };
+      if (crewNames.length) memo.lines.push(`Flight crew: ${crewNames.join(', ')}, back on the roster with the flight in their records.`);
       const from = rec?.ledgerFrom ?? before;
       if (this.career && from !== undefined) {
         if (rec?.ledgerFrom === undefined && account) memo.lines.push(`Original launch cost: ${career.formatFunds(account.cost)} (charged at launch, not counted again below).`);
@@ -649,8 +690,12 @@ export class GameSession {
 
   /** Remove a vessel for good (tracking station). */
   terminate(id: VesselId): boolean {
+    const v = this.world.state.vessels.find((x) => x.id === id);
+    // Scrapped where it stands on the home world: the crew walk home. Anywhere else they are lost with it.
+    const walkHome = !!v && v.situation === 'landed' && v.parentBodyId === this.home;
     if (!terminateVessel(this.world, id)) return false;
-    if (this.career) this.toast(career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx));
+    if (this.career && walkHome) this.toast(crewHooks.standDown(this.career, id));
+    this.loseVessel(id, this.world.state.ut);
     if (this.programme) this.programme.stats.vesselsTerminated++;
     this.crewed.delete(id);
     if (this.record?.vesselId === id) this.clearFlight();
@@ -706,10 +751,54 @@ export class GameSession {
     this.bump();
   }
 
+  // --- Onboarding memos (career mode) --------------------------------------------------------------
+
+  /** The app says which scene is on screen (the hints depend on it). */
+  setScene(name: string | null): void {
+    this.sceneName = name;
+    this.updateTutorial();
+  }
+
+  /** Bring the onboarding memos up to date with the world. */
+  updateTutorial(): void {
+    const t = this.tutorial;
+    if (!this.career || !t) {
+      if (this.hint.value) this.hint.value = null;
+      return;
+    }
+    const s = this.world.state;
+    const rec = this.record;
+    const flown = !!rec && rec.vesselId === s.activeVesselId && rec.topSpeed > 20;
+    const doneBefore = t.done.length;
+    stepTutorial(t, tutorialFacts({ state: s, system: this.world.system, catalogue: this.world.catalogue, career: this.career, scene: this.sceneName, flightsLaunched: this.programme?.stats.flightsLaunched ?? 0, flown }));
+    const h = hintById(t.showing) ?? null;
+    if (h !== this.hint.value) this.hint.value = h;
+    if (t.done.length !== doneBefore) this.autosave('Onboarding memo filed', false);
+  }
+
+  /** The player closed the onboarding memo: it does not come back. */
+  dismissHint(): void {
+    if (!this.tutorial?.showing) return;
+    dismissHint(this.tutorial);
+    this.hint.value = null;
+    this.autosave('Onboarding memo filed');
+  }
+
+  /** Switch the onboarding memos off (or back on). */
+  setOnboarding(on: boolean): void {
+    if (!this.tutorial) return;
+    setTutorialOff(this.tutorial, !on);
+    this.updateTutorial();
+    this.autosave(on ? 'Onboarding memos on' : 'Onboarding memos off');
+    this.bump();
+  }
+
   /** The memo for a flight that ended with the vessel destroyed. */
   lossMemo(reason: string): Memo | null {
     if (!this.record) return null;
     const memo = flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine());
+    const crew = this.lostCrew.get(this.record.vesselId);
+    if (crew) memo.lines.push(`Crew lost: ${crew.join(', ')}. Their ${crew.length === 1 ? 'plaque has' : 'plaques have'} been ordered for the memorial wall.`);
     if (this.career && this.record.ledgerFrom !== undefined) memo.lines.push(...moneyLines(career.ledgerSince(this.career, this.record.ledgerFrom)));
     return memo;
   }

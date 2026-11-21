@@ -15,6 +15,7 @@ import { AppOverlay } from './overlay';
 import type { PadPromptState } from './ui';
 import type { GameContext, Scene, SceneMount, SceneName } from './scene';
 import { SCENES } from './scenes';
+import { crewHooks } from '../career/scenes/staff/crewHooks';
 
 /**
  * Entry point: creates the renderer, the world, the scene manager and the game loop.
@@ -52,6 +53,8 @@ async function boot(): Promise<void> {
   let currentName: SceneName | null = null;
   const sceneSignal = signal<SceneName | null>(null);
   const padPrompt = signal<PadPromptState | null>(null);
+  /** Career mode: the crewed rocket waiting for the crew picker. */
+  const crewPrompt = signal<Blueprint | null>(null);
   let currentScene: Scene | null = null;
   let currentMount: SceneMount | null = null;
 
@@ -74,6 +77,7 @@ async function boot(): Promise<void> {
     sceneSignal.value = name;
     currentScene = factory();
     currentScene.enter(ctx, currentMount, params);
+    session.setScene(name);
   };
 
   const ctx: GameContext = {
@@ -94,7 +98,7 @@ async function boot(): Promise<void> {
           padPrompt.value = { blueprint, occupants };
           return;
         }
-        launchNow(blueprint);
+        chooseCrew(blueprint);
       },
     },
     session,
@@ -108,8 +112,15 @@ async function boot(): Promise<void> {
     paused: false,
   };
 
+  /** Career mode, a crewed rocket the programme may launch: ask who flies first (S15). */
+  const chooseCrew = (blueprint: Blueprint): void => {
+    if (session.career && crewHooks.seatsNeeded(blueprint, PART_CATALOGUE) > 0 && session.checkLaunch(blueprint).ok) crewPrompt.value = blueprint;
+    else launchNow(blueprint);
+  };
+
   const launchNow = (blueprint: Blueprint): void => {
     padPrompt.value = null;
+    crewPrompt.value = null;
     const r = session.launchRocket(blueprint);
     if (r.ok) goTo('flight');
     else session.notify(r.message);
@@ -161,7 +172,13 @@ async function boot(): Promise<void> {
         padPrompt.value = null;
         if (!prompt || choice === 'cancel') return;
         session.clearPad(choice);
-        launchNow(prompt.blueprint);
+        chooseCrew(prompt.blueprint);
+      },
+      crewPrompt,
+      onCrewChoice: (launch: boolean) => {
+        const bp = crewPrompt.value;
+        crewPrompt.value = null;
+        if (bp && launch) launchNow(bp);
       },
     }),
     overlay,

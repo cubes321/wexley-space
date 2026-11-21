@@ -11,6 +11,7 @@ import { crewSummary, formatFunds } from '../career';
 import { CAREER_CSS } from '../career/scenes/common';
 import type { Memo } from './flightRecord';
 import type { GameContext, Scene, SceneMount } from './scene';
+import { HintCard } from './overlay';
 import { SavesPanel } from './savesUI';
 import { census } from './stats';
 import { APP_CSS, Buttons, ConfirmDialog, MemoBody, Panel } from './ui';
@@ -119,6 +120,7 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
             {model.message.value}
           </div>
         )}
+        <HintCard session={session} scene="hub" inline />
         <div class="wxh-doors">
           <button type="button" class="wxh-door" data-door="builder" onClick={() => ctx.scenes.goTo('builder')}>
             <span class="wxt-kicker">Door 1</span>
@@ -183,10 +185,16 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
             <button type="button" class="wxh-door" data-door="staff" onClick={() => ctx.scenes.goTo('staff')}>
               <span class="wxt-kicker">Door 6</span>
               <h2>Staff</h2>
-              <p>The people who sit on top of the rockets. HR is compiling a roster.</p>
+              <p>The people who sit on top of the rockets: ID cards, recruitment, the memorial wall.</p>
               <span class="wxh-status">{crewSummary(career)}</span>
             </button>
           </div>
+        )}
+        {career && session.tutorial && (
+          <label class="wxt-check" style={{ marginTop: '8px', pointerEvents: 'auto', width: 'fit-content' }} data-onboarding-toggle>
+            <input type="checkbox" checked={!session.tutorial.off} onChange={(e) => session.setOnboarding((e.currentTarget as HTMLInputElement).checked)} />
+            Onboarding memos from Flight Operations
+          </label>
         )}
         <div class="wxh-cols">
           <Panel kicker="Internal memo · Office of the Programme Director" heading={v.memo?.title ?? 'Programme status'}>
