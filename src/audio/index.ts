@@ -18,6 +18,7 @@ import {
   warpTickPitch,
 } from './params';
 import { audioSettings } from './settings';
+import { createFlightVoice } from './voice';
 
 /**
  * Flight audio: the plug-in seam between the flight scene and S10.
@@ -74,6 +75,8 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
   const chutesOpen = new Set<string>();
   let chutesFor = '';
   let disposed = false;
+  /** The announcer (pre-rendered voice lines); see voice.ts. */
+  const voice = createFlightVoice(ctx.catalogue);
 
   const hasActivation = (): boolean =>
     !!(navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
@@ -138,6 +141,7 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
   return {
     onEvent(e: SimEvent) {
       if (disposed) return;
+      voice.onEvent(e);
       switch (e.type) {
         case 'staged':
           if (e.vesselId === activeId) play('tick', 1);
@@ -217,10 +221,12 @@ export function createFlightAudio(ctx: GameContext): FlightAudio {
       }
       soundTargets(inputs, audioSettings.value, targets);
       currentEngine()?.apply(targets);
+      voice.frame(f);
     },
 
     dispose() {
       disposed = true;
+      voice.dispose();
       if (hasWindow) {
         window.removeEventListener('pointerdown', onGesture, true);
         window.removeEventListener('keydown', onGesture, true);
