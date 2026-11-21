@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadFixture } from '../app/fixtures';
 import type { SimEvent, VesselState, WorldState } from '../core/types';
-import { NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../core/world';
+import { NODE_BURN_REASON, NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../core/world';
 import { PART_CATALOGUE } from '../data/parts';
 import { HALDEN_SYSTEM } from '../data/system';
 import {
@@ -82,6 +82,8 @@ describe('cueForEvent', () => {
     expect(cueForEvent(warp('manual control'), false, pad)).toBeNull();
     expect(cueForEvent(warp(`${WARP_REFUSED_PREFIX}in atmosphere`), false, pad)).toBe('warp-refused');
     expect(cueForEvent(warp(NODE_WARP_REASON), false, pad)).toBe('warp-node');
+    expect(cueForEvent(warp(NODE_BURN_REASON), false, pad)).toBe('warp-node');
+    expect(cueForEvent(warp('manoeuvre node ahead'), false, pad)).toBe('warp-node');
     expect(cueForEvent(warp('atmosphere entry'), false, pad)).toBe('warp-reduced');
   });
 });
@@ -94,6 +96,18 @@ describe('VoiceWatch', () => {
     expect(inStableOrbit(v, body, false)).toBe(true);
     const w = new VoiceWatch();
     expect(w.frame(v, body, cat)).toEqual([]);
+    expect(w.frame(v, body, cat)).toEqual([]);
+  });
+
+  it('only takes note after a reset (quickload in place)', () => {
+    const s = loadFixture('orbit', sys, cat);
+    const v = activeOf(s);
+    const body = sys.bodies[v.parentBodyId];
+    v.sasMode = 'off';
+    const w = new VoiceWatch();
+    w.frame(v, body, cat);
+    v.sasMode = 'hold';
+    w.reset();
     expect(w.frame(v, body, cat)).toEqual([]);
   });
 

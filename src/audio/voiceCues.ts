@@ -1,6 +1,6 @@
 import { railsFloorAltitude } from '../core/flight/rails';
 import type { BodyDef, PartCatalogue, SasMode, SimEvent, VesselState, WorldState } from '../core/types';
-import { NODE_BURN_REASON, NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../core/world';
+import { WARP_REFUSED_PREFIX } from '../core/world';
 import { engineBurning } from '../ui/hud/events';
 import { apsides } from '../ui/hud/hudData';
 
@@ -130,7 +130,8 @@ export function cueForEvent(e: SimEvent, mine: boolean, state: WorldState): Voic
     case 'warpChanged':
       if (QUIET_WARP_REASONS.has(e.reason)) return null;
       if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return 'warp-refused';
-      if (e.reason === NODE_WARP_REASON || e.reason === NODE_BURN_REASON) return 'warp-node';
+      // NODE_WARP_REASON, NODE_BURN_REASON and the rails-warp 'manoeuvre node ahead'.
+      if (e.reason.startsWith('manoeuvre node')) return 'warp-node';
       return 'warp-reduced';
     default:
       return null;
@@ -161,6 +162,12 @@ export class VoiceWatch {
   private sas: SasMode = 'off';
   private inOrbit = false;
   private readonly chutes = new Set<string>();
+
+  /** Forget everything: the next frame only takes note (after a quickload, for example). */
+  reset(): void {
+    this.vesselId = '';
+    this.bodyId = '';
+  }
 
   frame(v: VesselState, body: BodyDef, catalogue: PartCatalogue): VoiceKey[] {
     const prime = v.id !== this.vesselId || body.id !== this.bodyId;

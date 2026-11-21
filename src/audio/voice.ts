@@ -74,6 +74,8 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
   const events: SimEvent[] = [];
   /** The vessel the player was flying in the last frame (still "mine" in the frame it crashes). */
   let lastActiveId: string | null = null;
+  /** Universal time of the last frame: going backwards means a quickload or revert in place. */
+  let lastUt = -Infinity;
   let source: AudioBufferSourceNode | null = null;
   let playing: VoiceKey | null = null;
   let disposed = false;
@@ -148,6 +150,14 @@ export function createFlightVoice(catalogue: PartCatalogue): FlightVoice {
       if (disposed || !hasWindow) return;
       const now = wall();
       const activeId = f.state.activeVesselId;
+      if (f.state.ut < lastUt) {
+        // The world was replaced with an earlier one: what happened since is no longer news.
+        watch.reset();
+        queue.clear();
+        events.length = 0;
+        stop();
+      }
+      lastUt = f.state.ut;
       for (const e of events) {
         const mine = 'vesselId' in e && (e.vesselId === activeId || e.vesselId === lastActiveId);
         const key = cueForEvent(e, mine, f.state);

@@ -1,5 +1,5 @@
 {
-  "about": "Flight voice lines: the Wexley Space Corporation operations announcer. Each key has a clip <key>.mp3 beside this file. Generated offline with Kokoro TTS (voice bm_lewis, speed 0.95), silence trimmed, mono 24 kHz MP3 at 32 kbps. When to play each is in src/audio/voiceCues.ts.",
+  "about": "Flight voice lines: the Wexley Space Corporation operations announcer. Each key has a clip <key>.mp3 beside this file. Generated offline with Kokoro TTS (voice bm_lewis, speed 0.95), silence trimmed, mono 24 kHz MP3 at 24 kbps. When to play each is in src/audio/voiceCues.ts.",
   "voice": "kokoro:bm_lewis",
   "lines": {
     "liftoff": "Liftoff. Synergy achieved.",
