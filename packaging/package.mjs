@@ -39,11 +39,11 @@ const bat = join(outDir, 'Play on Windows.bat');
 writeFileSync(bat, readFileSync(bat, 'utf8').replace(/\r?\n/g, '\r\n'));
 
 if (process.platform === 'win32') {
-  execFileSync(
-    'powershell',
-    ['-NoProfile', '-Command', `Compress-Archive -Path '${outDir.replace(/'/g, "''")}' -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`],
-    { stdio: 'inherit' },
-  );
+  // Windows ships bsdtar as tar.exe; it writes zip entries with forward slashes. (PowerShell 5's
+  // Compress-Archive writes backslashes, which unpack as flat, oddly named files on macOS/Linux.)
+  // The full path matters: under Git Bash a GNU tar comes first on PATH and cannot write zips.
+  const bsdtar = join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe');
+  execFileSync(bsdtar, ['-a', '-c', '-f', zipPath, name], { cwd: releaseDir, stdio: 'inherit' });
 } else {
   execFileSync('zip', ['-r', '-q', zipPath, name], { cwd: releaseDir, stdio: 'inherit' });
 }
