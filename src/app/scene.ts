@@ -1,6 +1,7 @@
 import type { Application, Container } from 'pixi.js';
 import type { Blueprint, PartCatalogue, SimEvent, StarSystem, World } from '../core/types';
 import type { InputManager } from '../input';
+import type { CareerPort } from '../career/port';
 import type { GameSession } from './session';
 
 /**
@@ -10,8 +11,12 @@ import type { GameSession } from './session';
  * folder exports `createScene(): Scene` from its index.ts.
  */
 
-/** 'start' is the title screen (S5); 'hub' the programme hub and 'tracking' the tracking station (S11). */
-export type SceneName = 'start' | 'hub' | 'builder' | 'flight' | 'map' | 'tracking';
+/**
+ * 'start' is the title screen (S5); 'hub' the programme hub and 'tracking' the tracking station
+ * (S11). Career mode (S12): 'missions' (Mission Control, contracts), 'research' and 'staff'
+ * (placeholders for Wave 4b), each in its own folder under `src/career/scenes/`.
+ */
+export type SceneName = 'start' | 'hub' | 'builder' | 'flight' | 'map' | 'tracking' | 'missions' | 'research' | 'staff';
 
 /** What a scene is given to draw into. Both are created on enter and destroyed on exit for you. */
 export interface SceneMount {
@@ -43,6 +48,12 @@ export interface GameContext {
    * Scenes use it for the Esc menu; it replaces `world.state` wholesale when loading.
    */
   readonly session: GameSession;
+  /**
+   * Career mode's read-only answers for scenes (prices, funds, locked parts, launch checks,
+   * recovery estimates); null in sandbox. Re-read it each time: it follows the running
+   * programme. (S12)
+   */
+  readonly career: CareerPort | null;
   /** When true the world is not stepped (debug, or a menu is open). */
   paused: boolean;
 }

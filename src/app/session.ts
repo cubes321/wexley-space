@@ -1,6 +1,10 @@
 import { signal } from '@preact/signals';
-import type { Blueprint, SaveGame, SimEvent, VesselId, World } from '../core/types';
+import type { Blueprint, PartDef, SaveGame, SimEvent, VesselId, World } from '../core/types';
 import { canRecover, clearLaunchSite, emptyWorldState, recoverVessel } from '../core/world';
+import * as career from '../career';
+import type { CareerNotice, CareerResult, CareerState, ProgrammeMode } from '../career';
+import { careerReportLines, moneyLines } from '../career/memo';
+import type { CareerPort } from '../career/port';
 import {
   deserialize,
   isCrewed,
@@ -53,6 +57,13 @@ export { STORAGE_KEYS, memoryStore, browserStore, type KeyValueStore } from './s
 export interface RevertPoint {
   save: SaveGame;
   stats: ProgrammeStats;
+  /** The career as it was (null in sandbox): reverting never makes or loses money. */
+  career: CareerState | null;
+}
+
+/** A career notice on its way to the screen as a toast. */
+export interface Toast extends CareerNotice {
+  id: number;
 }
 
 /** What the programme save carries for the app (`ProgrammeSave.app`). */
@@ -85,6 +96,13 @@ export class GameSession {
   readonly memo = signal<Memo | null>(null);
   /** Bumped whenever the programme, the fleet or the saves change (UI refresh). */
   readonly revision = signal(0);
+  /** Career state; null in sandbox (and for a debug world). See `src/career`. */
+  career: CareerState | null = null;
+  /** Career notices waiting to be shown (newest last); the overlay shows and dismisses them. */
+  readonly toasts = signal<Toast[]>([]);
+  private toastSeq = 1;
+  /** Sim events since the last observe(), for the career. */
+  private careerEvents: SimEvent[] = [];
   /** The last save problem, for a notice; null when the last write worked. */
   readonly saveError = signal<string | null>(null);
   readonly saves: SaveStore;
@@ -120,6 +138,66 @@ export class GameSession {
     return this.programme !== null;
   }
 
+  get mode(): ProgrammeMode {
+    return this.career ? 'career' : 'sandbox';
+  }
+
+  private get careerCtx(): career.CareerContext {
+    return { system: this.world.system, catalogue: this.world.catalogue };
+  }
+
+  /** Show career notices as toasts. */
+  private toast(notices: CareerNotice[]): void {
+    if (notices.length === 0) return;
+    const next = [...this.toasts.value, ...notices.map((n) => ({ ...n, id: this.toastSeq++ }))];
+    this.toasts.value = next.slice(-6);
+    this.bump();
+  }
+
+  /** A plain notice for the toasts (for the app: a refused launch, say). */
+  notify(text: string, kind: CareerNotice['kind'] = 'info'): void {
+    this.toast([{ kind, text }]);
+  }
+
+  dismissToast(id: number): void {
+    this.toasts.value = this.toasts.value.filter((t) => t.id !== id);
+  }
+
+  /**
+   * What the builder and tracking station may ask of the career (`ctx.career`); null in sandbox.
+   * A fresh object each time: read it when drawing, do not keep it.
+   */
+  get careerPort(): CareerPort | null {
+    const c = this.career;
+    if (!c) return null;
+    const ctx = this.careerCtx;
+    return {
+      funds: c.funds,
+      science: c.science,
+      partPrice: (def: PartDef) => career.partPrice(def),
+      lockedReason: (defId: string) => career.lockedReason(c, defId, ctx),
+      checkLaunch: (bp: Blueprint) => career.checkLaunch(c, bp, ctx),
+      recoveryEstimate: (id: string) => {
+        const v = this.world.state.vessels.find((x) => x.id === id);
+        if (!v || !canRecover(this.world.system, v)) return null;
+        const e = career.recoveryEstimate(v, ctx, this.world.state.ut);
+        return { refund: e.refund, label: e.label, fraction: e.fraction };
+      },
+    };
+  }
+
+  /** Run a career action from a scene (accept / decline / abandon a contract, buy tech, hire): toasts and autosave. */
+  careerAction(act: (c: CareerState, ut: number) => CareerResult, reason: string): CareerResult {
+    if (!this.career) return { ok: false, message: 'This is a sandbox programme: there is nothing to sign.' };
+    const r = act(this.career, this.world.state.ut);
+    if (r.ok) {
+      this.toast(r.notices);
+      this.autosave(reason);
+    }
+    this.bump();
+    return r;
+  }
+
   /** False when the browser refuses storage: saves last only until the page closes. */
   get persistent(): boolean {
     return this.saves.kv.persistent !== false;
@@ -128,9 +206,12 @@ export class GameSession {
   // --- The programme -----------------------------------------------------------------------------
 
   /** Start a fresh programme: an empty world at ut 0. Overwrites the autosave. */
-  newProgramme(name: string): void {
+  newProgramme(name: string, mode: ProgrammeMode = 'sandbox'): void {
     this.world.state = emptyWorldState();
-    this.programme = newProgrammeMeta(name, this.home);
+    this.programme = newProgrammeMeta(name, this.home, mode);
+    this.career = mode === 'career' ? career.newCareer(this.world.state.ut) : null;
+    this.toasts.value = [];
+    this.careerEvents = [];
     this.saves.remove('quick'); // F9 must not load the previous programme
     this.clearFlight();
     this.memo.value = null;
@@ -152,11 +233,28 @@ export class GameSession {
 
   /** The programme memo for the hub, or null for a debug world. */
   programmeMemo(): Memo | null {
-    return this.programme ? programmeMemo(this.programme, this.world.state, this.world.system, this.world.catalogue) : null;
+    if (!this.programme) return null;
+    const memo = programmeMemo(this.programme, this.world.state, this.world.system, this.world.catalogue);
+    if (this.career) memo.lines.unshift(...careerReportLines(this.career));
+    return memo;
   }
 
-  /** Make this save the running programme. */
-  private adopt(save: ProgrammeSave, legacySession: unknown = undefined): void {
+  /**
+   * Make this save the running programme. Returns an error (and changes nothing) if its career
+   * records are damaged: a broken career is refused, never quietly played as a sandbox.
+   */
+  private adopt(save: ProgrammeSave, legacySession: unknown = undefined): string | null {
+    let c: CareerState | null = null;
+    if (save.programme.mode === 'career') {
+      try {
+        c = career.readCareer(save.career);
+      } catch (e) {
+        return (e as Error).message;
+      }
+    }
+    this.career = c;
+    this.toasts.value = [];
+    this.careerEvents = [];
     this.world.state = save.world;
     this.programme = save.programme;
     const data = legacySession !== undefined ? this.readLegacySession(legacySession, save.programme.stats) : this.readSessionData(save.app);
@@ -168,13 +266,16 @@ export class GameSession {
     this.lastAutosave = -Infinity;
     this.pendingAutosave = null;
     this.bump();
+    return null;
   }
 
   private readRevertPoint(x: unknown): RevertPoint | null {
     if (!isObject(x) || !isObject(x.stats)) return null;
     try {
       const world = deserialize(x.save, this.check);
-      return { save: { version: 1, label: String((x.save as { label?: unknown }).label ?? ''), world }, stats: copy(x.stats) as unknown as ProgrammeStats };
+      // A career programme's snapshot must carry its career; one that does not cannot be reverted to.
+      const c = this.career ? career.readCareer(x.career) : null;
+      return { save: { version: 1, label: String((x.save as { label?: unknown }).label ?? ''), world }, stats: copy(x.stats) as unknown as ProgrammeStats, career: c };
     } catch {
       return null;
     }
@@ -201,7 +302,7 @@ export class GameSession {
   /** The running programme as a save. */
   snapshot(label: string): ProgrammeSave | null {
     if (!this.programme) return null;
-    return makeProgrammeSave(this.world.state, this.programme, label, this.sessionData());
+    return makeProgrammeSave(this.world.state, this.programme, label, this.sessionData(), this.career);
   }
 
   // --- Saves -------------------------------------------------------------------------------------
@@ -243,14 +344,16 @@ export class GameSession {
   continueProgramme(): Result {
     const r = this.saves.read('auto');
     if (r.ok) {
-      this.adopt(r.save);
+      const err = this.adopt(r.save);
+      if (err) return { ok: false, message: `The autosave could not be read: ${err}` };
       return { ok: true, message: 'Programme resumed. Nobody noticed you were gone.' };
     }
     if (!('empty' in r)) return { ok: false, message: `The autosave could not be read: ${r.error}` };
     const legacy = this.saves.readLegacy();
     if (!legacy) return { ok: false, message: 'No programme on file.' };
     if ('error' in legacy) return { ok: false, message: `The old save could not be read: ${legacy.error}` };
-    this.adopt(legacy.save, legacy.session);
+    const err = this.adopt(legacy.save, legacy.session);
+    if (err) return { ok: false, message: `The old save could not be read: ${err}` };
     this.autosave('Migrated from an older save');
     return { ok: true, message: 'An older save was migrated to the new filing system.' };
   }
@@ -268,7 +371,8 @@ export class GameSession {
   loadSlot(id: SlotId): Result {
     const r = this.saves.read(id);
     if (!r.ok) return { ok: false, message: r.error };
-    this.adopt(r.save);
+    const err = this.adopt(r.save);
+    if (err) return { ok: false, message: err };
     this.autosave(`Loaded ${slotName(id)}`);
     return { ok: true, message: `${slotName(id)} loaded. Previous timeline archived.` };
   }
@@ -283,7 +387,8 @@ export class GameSession {
   importText(text: string): Result {
     const r = this.saves.readText(text);
     if (!r.ok) return { ok: false, message: r.error };
-    this.adopt(r.save);
+    const err = this.adopt(r.save);
+    if (err) return { ok: false, message: err };
     this.autosave('Imported');
     return { ok: true, message: `Imported "${r.save.programme.name}". Compliance has stamped it.` };
   }
@@ -300,14 +405,19 @@ export class GameSession {
   quickload(): string {
     const r = this.saves.read('quick');
     if (!r.ok) return 'empty' in r ? 'No quicksave on file.' : `No quickload: ${r.error}`;
-    this.adopt(r.save);
+    const err = this.adopt(r.save);
+    if (err) return `No quickload: ${err}`;
     return 'Quickload complete. Previous timeline archived.';
   }
 
   // --- Launch and revert -------------------------------------------------------------------------
 
   private revertPoint(label: string): RevertPoint {
-    return { save: serialize(this.world, label), stats: copy(this.programme?.stats ?? newProgrammeMeta('', this.home).stats) };
+    return {
+      save: serialize(this.world, label),
+      stats: copy(this.programme?.stats ?? newProgrammeMeta('', this.home).stats),
+      career: this.career ? career.copyCareer(this.career) : null,
+    };
   }
 
   /** Vessels standing on the launch pad. */
@@ -328,8 +438,18 @@ export class GameSession {
     return occupants.length;
   }
 
-  /** Clear the pad, put the rocket on it, remember both states and autosave. */
-  launchRocket(blueprint: Blueprint): void {
+  /** In career mode, may this rocket be launched? (Always yes in sandbox.) */
+  checkLaunch(blueprint: Blueprint): career.LaunchCheck {
+    return this.career ? career.checkLaunch(this.career, blueprint, this.careerCtx) : { ok: true, cost: 0 };
+  }
+
+  /**
+   * Clear the pad, put the rocket on it, remember both states and autosave. In career mode the
+   * rocket is charged for (and refused, changing nothing, if it cannot be afforded).
+   */
+  launchRocket(blueprint: Blueprint): Result {
+    const check = this.checkLaunch(blueprint);
+    if (!check.ok) return { ok: false, message: check.reason };
     this.memo.value = null;
     // Leaving whatever was being flown: it stays where it is (the hub flow checks safety first).
     if (this.world.state.activeVesselId !== null) releaseActiveVessel(this.world);
@@ -338,11 +458,17 @@ export class GameSession {
     if (this.programme) this.programme.stats.vesselsTerminated += removed.length;
     const id = this.world.spawnOnPad(blueprint);
     if (this.programme) this.programme.stats.flightsLaunched++;
-    this.launch = this.revertPoint(stamp(`On the pad: ${blueprint.name}`));
     const v = this.world.state.vessels.find((x) => x.id === id)!;
+    // Charged before the "launch" snapshot, so reverting to launch does not refund it (and
+    // reverting to the builder, before the charge, does).
+    const ledgerFrom = this.career?.counters.ledgerSeq;
+    if (this.career) this.toast(career.launched(this.career, v, blueprint, this.world.state.ut, this.careerCtx));
+    this.launch = this.revertPoint(stamp(`On the pad: ${blueprint.name}`));
     this.record = newRecord(v, this.programme?.stats.flightsLaunched);
+    if (ledgerFrom !== undefined) this.record.ledgerFrom = ledgerFrom;
     this.autosave(`On the pad: ${blueprint.name}`);
     this.bump();
+    return { ok: true, message: check.cost > 0 ? `${blueprint.name} is on the pad. ${career.formatFunds(-check.cost)} charged.` : `${blueprint.name} is on the pad.` };
   }
 
   get canRevertToLaunch(): boolean {
@@ -361,6 +487,8 @@ export class GameSession {
   private restore(p: RevertPoint): void {
     this.world.state = deserialize(p.save, this.check);
     if (this.programme) this.programme.stats = copy(p.stats);
+    if (this.career && p.career) this.career = career.copyCareer(p.career);
+    this.careerEvents = [];
     this.crewed.clear();
     this.bump();
   }
@@ -370,7 +498,9 @@ export class GameSession {
     if (!this.launch) return false;
     this.restore(this.launch);
     const v = this.world.state.vessels.find((x) => x.id === this.world.state.activeVesselId);
+    const ledgerFrom = this.record?.ledgerFrom;
     this.record = v ? newRecord(v, this.programme?.stats.flightsLaunched) : null;
+    if (this.record && ledgerFrom !== undefined) this.record.ledgerFrom = ledgerFrom;
     this.memo.value = null;
     return true;
   }
@@ -388,6 +518,9 @@ export class GameSession {
   /** Treat the current state as the start of a flight (fixtures, debug). Not a programme. */
   adoptCurrentState(): void {
     this.programme = null;
+    this.career = null;
+    this.toasts.value = [];
+    this.careerEvents = [];
     this.launch = this.revertPoint('Fixture');
     this.preLaunch = null;
     const v = this.world.state.vessels.find((x) => x.id === this.world.state.activeVesselId);
@@ -420,6 +553,17 @@ export class GameSession {
       if (v) this.record = newRecord(v);
     }
     if (this.programme) observeStats(this.programme.stats, s, this.world.system, this.world.catalogue);
+    if (this.career) {
+      const events = this.careerEvents;
+      this.careerEvents = [];
+      const notices = career.observe(this.career, s, events, this.world.system, this.world.catalogue);
+      if (notices.length > 0) {
+        this.toast(notices);
+        if (notices.some((n) => n.kind === 'contract' || n.kind === 'allocation')) this.autosave(notices[0].text, false);
+      }
+    } else {
+      this.careerEvents = [];
+    }
     this.crewed.clear();
     for (const v of s.vessels) if (isCrewed(v, this.world.catalogue)) this.crewed.add(v.id);
     if (this.pendingAutosave) {
@@ -432,7 +576,9 @@ export class GameSession {
   /** Sim events, before observe(): losses and the landing autosave. */
   onEvents(events: SimEvent[]): void {
     let changed = false;
+    if (this.career) this.careerEvents.push(...events);
     for (const e of events) {
+      if (e.type === 'vesselRemoved' && this.career) this.toast(career.vesselLost(this.career, e.vesselId, e.ut, this.careerCtx));
       if (e.type === 'vesselRemoved' && this.crewed.has(e.vesselId)) {
         this.crewed.delete(e.vesselId);
         if (this.programme) this.programme.stats.vesselsLost++;
@@ -470,11 +616,18 @@ export class GameSession {
     if (rec) observeRecord(rec, this.world.state, this.world.system);
     const crewed = isCrewed(v, this.world.catalogue);
     const name = v.name;
+    if (!canRecover(this.world.system, v)) return false;
+    // The career sees the vessel before it leaves the world (refund, "recover" conditions).
+    const before = this.career?.counters.ledgerSeq;
+    // A flight picked up again from the tracking station has no launch in this record: the
+    // career's flight account still knows what the launch cost.
+    const account = this.career?.economy.flights.find((f) => f.vesselId === id);
+    if (this.career) this.toast(career.recovered(this.career, v, this.world.state.ut, this.careerCtx));
     if (!recoverVessel(this.world, id)) return false;
     if (this.programme && crewed) this.programme.stats.vesselsRecovered++;
     this.crewed.delete(id);
     if (withMemo) {
-      this.memo.value = rec
+      const memo: Memo = rec
         ? flightMemo(rec, this.world.system, { kind: 'recovered' }, this.summaryLine())
         : {
             title: 'Asset recovery',
@@ -482,6 +635,12 @@ export class GameSession {
             lines: [`${name} has been collected from the field and returned to stores.`, 'Logistics would like it known that they were not consulted.'],
             signoff: 'Facilities Management.',
           };
+      const from = rec?.ledgerFrom ?? before;
+      if (this.career && from !== undefined) {
+        if (rec?.ledgerFrom === undefined && account) memo.lines.push(`Original launch cost: ${career.formatFunds(account.cost)} (charged at launch, not counted again below).`);
+        memo.lines.push(...moneyLines(career.ledgerSince(this.career, from)));
+      }
+      this.memo.value = memo;
     }
     if (rec) this.clearFlight();
     this.autosave(`Recovered: ${name}`);
@@ -491,6 +650,7 @@ export class GameSession {
   /** Remove a vessel for good (tracking station). */
   terminate(id: VesselId): boolean {
     if (!terminateVessel(this.world, id)) return false;
+    if (this.career) this.toast(career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx));
     if (this.programme) this.programme.stats.vesselsTerminated++;
     this.crewed.delete(id);
     if (this.record?.vesselId === id) this.clearFlight();
@@ -548,6 +708,9 @@ export class GameSession {
 
   /** The memo for a flight that ended with the vessel destroyed. */
   lossMemo(reason: string): Memo | null {
-    return this.record ? flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine()) : null;
+    if (!this.record) return null;
+    const memo = flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine());
+    if (this.career && this.record.ledgerFrom !== undefined) memo.lines.push(...moneyLines(career.ledgerSince(this.career, this.record.ledgerFrom)));
+    return memo;
   }
 }

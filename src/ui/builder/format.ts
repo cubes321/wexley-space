@@ -80,3 +80,6 @@ export function detailLines(def: PartDef): string[] {
   if (attach.length) lines.push(attach.join(' · '));
   return lines;
 }
+
+/** Career money in the house style ("§19,900"). (S12) */
+export { formatFunds as fmtFunds } from '../../career/economy';

@@ -20,7 +20,7 @@ import { SCENES } from './scenes';
  * Entry point: creates the renderer, the world, the scene manager and the game loop.
  *
  * URL parameters (for development and for sessions checking their work):
- *   ?scene=start|hub|builder|flight|map|tracking   which scene to open (default: start)
+ *   ?scene=start|hub|builder|flight|map|tracking|missions|research|staff   which scene to open (default: start)
  *   &fixture=pad|orbit|transfer   replace the world with a static snapshot first (a test
  *                                 world: never saved)
  *   &paused=1                     start with the simulation paused
@@ -98,6 +98,9 @@ async function boot(): Promise<void> {
       },
     },
     session,
+    get career() {
+      return session.careerPort;
+    },
     onSimEvent(cb) {
       eventListeners.add(cb);
       return () => eventListeners.delete(cb);
@@ -107,8 +110,9 @@ async function boot(): Promise<void> {
 
   const launchNow = (blueprint: Blueprint): void => {
     padPrompt.value = null;
-    session.launchRocket(blueprint);
-    goTo('flight');
+    const r = session.launchRocket(blueprint);
+    if (r.ok) goTo('flight');
+    else session.notify(r.message);
   };
 
   const dispatch = (events: SimEvent[]): void => {
@@ -128,7 +132,8 @@ async function boot(): Promise<void> {
   if (fixtureParam) applyFixture(fixtureParam);
   else if (sceneParam === 'flight' || sceneParam === 'map') applyFixture('pad');
   let startScene: SceneName = SCENES[sceneParam] ? sceneParam : 'start';
-  if (!fixtureParam && (sceneParam === 'hub' || sceneParam === 'tracking' || sceneParam === 'builder')) {
+  const PROGRAMME_SCENES: SceneName[] = ['hub', 'tracking', 'builder', 'missions', 'research', 'staff'];
+  if (!fixtureParam && PROGRAMME_SCENES.includes(sceneParam)) {
     // Resume the programme on file; start one only if there is none. An unreadable save is
     // never overwritten: the start screen reports it instead.
     if (session.continueInfo() === null) session.newProgramme('');
@@ -142,7 +147,7 @@ async function boot(): Promise<void> {
   document.addEventListener('visibilitychange', saveOnHide);
   window.addEventListener('pagehide', () => session.autosave('Page closed'));
 
-  // --- App-level overlay (memo, pad prompt, builder exit), above every scene's UI ----------------
+  // --- App-level overlay (memo, pad prompt, career toasts), above every scene's UI ---------------
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:10;';
   uiEl.appendChild(overlay);
@@ -158,7 +163,6 @@ async function boot(): Promise<void> {
         session.clearPad(choice);
         launchNow(prompt.blueprint);
       },
-      toHub: () => goTo('hub'),
     }),
     overlay,
   );
@@ -197,6 +201,10 @@ async function boot(): Promise<void> {
     /** The running programme's name and statistics (null for a test world). */
     get programme() {
       return session.programme;
+    },
+    /** The career state (null in sandbox). Debug only: edit it and the next frame shows it. */
+    get career() {
+      return session.career;
     },
     /**
      * Let the scripted-flight autopilot fly the active vessel: 'ascend' (pad to orbit) or

@@ -4,6 +4,8 @@ import { PART_CATALOGUE as CAT } from '../../data/parts';
 import { STARTER_ROCKET } from '../../data/starterRocket';
 import { HALDEN_SYSTEM } from '../../data/system';
 import { createBuilderStore } from './store';
+import type { CareerPort } from '../../career/port';
+import { blueprintCost, partPrice } from '../../career/economy';
 
 function makeStore() {
   const launched: Blueprint[] = [];
@@ -53,5 +55,48 @@ describe('builder store', () => {
     expect(store.launch()).toBe(false);
     expect(launched).toHaveLength(0);
     expect(store.message.value?.kind).toBe('error');
+  });
+});
+
+describe('builder store: career mode (S12)', () => {
+  const port = (funds: number, locked: string[] = []): CareerPort => ({
+    funds,
+    science: 0,
+    partPrice: (def) => partPrice(def),
+    lockedReason: (id) => (locked.includes(id) ? 'Not approved.' : null),
+    checkLaunch: (bp) => {
+      const cost = blueprintCost(bp, CAT);
+      const bad = bp.parts.find((p) => locked.includes(p.defId));
+      if (bad) return { ok: false, cost, reason: `${bad.defId} is locked` };
+      return cost > funds ? { ok: false, cost, reason: 'Over budget' } : { ok: true, cost };
+    },
+    recoveryEstimate: () => null,
+  });
+
+  it('in sandbox there is no budget and nothing changes', () => {
+    const { store } = makeStore();
+    expect(store.career()).toBeNull();
+    expect(store.budget.value).toBeNull();
+  });
+
+  it('shows the cost and what is left, and refuses a launch it cannot afford', () => {
+    const launched: Blueprint[] = [];
+    let funds = 10_000;
+    const store = createBuilderStore(CAT, HALDEN_SYSTEM, (bp) => launched.push(bp), null, () => port(funds));
+    expect(store.budget.value).toMatchObject({ funds: 10_000, cost: 19_900, left: -9_900, ok: false });
+    expect(store.launch()).toBe(false);
+    expect(launched).toHaveLength(0);
+    expect(store.message.value).toEqual({ text: 'Over budget', kind: 'error' });
+    funds = 50_000;
+    store.loadInternOne(); // any design change re-reads the career
+    expect(store.budget.value).toMatchObject({ cost: 19_900, left: 30_100, ok: true });
+    expect(store.launch()).toBe(true);
+    expect(launched).toHaveLength(1);
+  });
+
+  it('a rocket with a locked part is refused with the reason', () => {
+    const store = createBuilderStore(CAT, HALDEN_SYSTEM, () => {}, null, () => port(1e6, ['fin-s']));
+    expect(store.budget.value).toMatchObject({ ok: false, reason: 'fin-s is locked' });
+    expect(store.launch()).toBe(false);
   });
 });

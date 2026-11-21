@@ -3,6 +3,7 @@ import { signal } from '@preact/signals';
 import type { GameContext, Scene, SceneMount } from '../../app/scene';
 import { WARP_RATES } from '../../core/types';
 import { WARP_REFUSED_PREFIX } from '../../core/world';
+import { formatFunds } from '../../career/economy';
 import { Backdrop } from '../../render/tracking/backdrop';
 import { cssColour, orbitSchematic } from '../../render/tracking/schematic';
 import { trackingRows } from '../../ui/tracking/trackingData';
@@ -13,6 +14,9 @@ import { TrackingUI, type TrackingActions, type TrackingModel } from '../../ui/t
  * orbit, and Fly / Rename / Recover / Terminate. Time keeps running here, with warp, so the
  * player can wait for a transfer window. The world gets neutral flight input apart from warp
  * (`flightInput: false`), so no key here can throttle or stage a vessel unseen.
+ *
+ * In career mode (S12) the details show what recovering a landed vessel would pay, and Recover
+ * pays it (through the session, like any other recovery).
  *
  * Params: `{ select?: vesselId }`. Debug (console): `__wexTracking.model`.
  */
@@ -82,11 +86,16 @@ export function createScene(): Scene {
       clock = Infinity;
     },
     recover: (id) => {
-      if (ctx.session.recoverById(id)) say('Recovered and returned to stores.');
+      const refund = ctx.career?.recoveryEstimate(id)?.refund;
+      if (ctx.session.recoverById(id)) say(refund !== undefined ? `Recovered and returned to stores. ${formatFunds(refund)} refunded.` : 'Recovered and returned to stores.');
       else say('Recovery refused: only vessels landed on the home world can be collected.');
       clock = Infinity;
     },
     canRecover: (id) => ctx.session.canRecoverVessel(id),
+    recoveryEstimate: (id) => {
+      const e = ctx.career?.recoveryEstimate(id);
+      return e ? `${formatFunds(e.refund)} (${e.label}, ${Math.round(e.fraction * 100)}%)` : null;
+    },
     terminate: (id) => {
       const name = ctx.world.state.vessels.find((v) => v.id === id)?.name ?? 'Vessel';
       if (ctx.session.terminate(id)) say(`${name} terminated. A strongly worded memo has been filed.`);

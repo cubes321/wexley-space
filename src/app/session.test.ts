@@ -269,3 +269,155 @@ describe('game session: flights and the fleet', () => {
     expect(session.programme?.stats).toMatchObject({ vesselsTerminated: 1, vesselsRecovered: 1 });
   });
 });
+
+describe('game session: career mode (S12)', () => {
+  it('a career programme starts with funds; sandbox has no career and launches for free', () => {
+    const { session } = setup();
+    session.newProgramme('Sandbox');
+    expect(session.mode).toBe('sandbox');
+    expect(session.career).toBeNull();
+    expect(session.careerPort).toBeNull();
+    expect(session.launchRocket(STARTER_ROCKET).ok).toBe(true);
+    session.newProgramme('Career', 'career');
+    expect(session.mode).toBe('career');
+    expect(session.career?.funds).toBe(45_000);
+    expect(session.programme?.mode).toBe('career');
+  });
+
+  it('refuses a launch the programme cannot afford, changing nothing', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.career!.funds = 5_000;
+    const r = session.launchRocket(STARTER_ROCKET);
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/Over budget/);
+    expect(world.state.vessels).toEqual([]);
+    expect(session.career!.funds).toBe(5_000);
+    expect(session.programme!.stats.flightsLaunched).toBe(0);
+  });
+
+  it('revert to launch keeps the launch charge; revert to builder undoes it; neither keeps money earned in flight', () => {
+    const { session } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.career!.funds).toBe(45_000 - 19_900);
+    session.career!.funds += 99_999; // as if a contract paid out during the flight
+    expect(session.revertToLaunch()).toBe(true);
+    expect(session.career!.funds).toBe(45_000 - 19_900);
+    session.career!.funds += 99_999;
+    expect(session.revertToBuilder()).toBe(true);
+    expect(session.career!.funds).toBe(45_000);
+    expect(session.career!.ledger.map((e) => e.kind)).toEqual(['allocation']);
+  });
+
+  it('the career rides in every save: autosave, slots, export; revert snapshots too', () => {
+    const { session, store } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    expect(session.saveToSlot(2).ok).toBe(true);
+    const text = session.exportText()!;
+    const again = setup(store);
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.session.career).toEqual(session.career);
+    expect(again.session.canRevertToLaunch).toBe(true);
+    again.session.career!.funds = 1;
+    expect(again.session.revertToBuilder()).toBe(true);
+    expect(again.session.career!.funds).toBe(45_000);
+    const third = setup();
+    expect(third.session.importText(text).ok).toBe(true);
+    expect(third.session.career?.funds).toBe(45_000 - 19_900);
+    expect(third.session.loadSlot(2).ok).toBe(false); // a different store: nothing in slot 2
+  });
+
+  it('a save from before Wave 4 loads as a sandbox programme', () => {
+    const { session, store } = setup();
+    session.newProgramme('Old timer');
+    const raw = JSON.parse(store.data.get(STORAGE_KEYS.auto)!);
+    delete raw.career;
+    delete raw.programme.mode;
+    store.data.set(STORAGE_KEYS.auto, JSON.stringify(raw));
+    const again = setup(store);
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.session.mode).toBe('sandbox');
+    expect(again.session.programme?.mode).toBe('sandbox');
+  });
+
+  it('damaged career records are refused with a message, not played as a sandbox', () => {
+    const { session, store } = setup();
+    session.newProgramme('Career', 'career');
+    const raw = JSON.parse(store.data.get(STORAGE_KEYS.auto)!);
+    raw.career.funds = 'lots';
+    store.data.set(STORAGE_KEYS.auto, JSON.stringify(raw));
+    const again = setup(store);
+    const r = again.session.continueProgramme();
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/career accounts are damaged/);
+    expect(again.session.programme).toBeNull();
+  });
+
+  it('recovering pays the refund, shows a toast, and puts the money in the memo', () => {
+    const { session } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = session['world'].state.activeVesselId!;
+    expect(session.careerPort!.recoveryEstimate(id)).toMatchObject({ refund: 18_905, fraction: 0.95 });
+    expect(session.recover()).toBe(true);
+    expect(session.career!.funds).toBe(45_000 - 19_900 + 18_905);
+    expect(session.toasts.value.map((t) => t.kind)).toEqual(['charge', 'payment']);
+    expect(session.memo.value!.lines.join(' ')).toMatch(/Money in: recovery refund §18,905\. Money out: launch §19,900\. Net for the flight: −§995/);
+  });
+
+  it('a vessel lost in flight is written off: the memo shows the launch cost, nothing is refunded', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.observe();
+    world.state.vessels = [];
+    world.state.activeVesselId = null;
+    session.onEvents([{ type: 'vesselRemoved', ut: 1, vesselId: id, reason: 'crashed' }]);
+    session.observe();
+    expect(session.career!.economy.flights).toEqual([]);
+    expect(session.career!.funds).toBe(45_000 - 19_900);
+    expect(session.programme!.stats.vesselsLost).toBe(1);
+    const memo = session.lossMemo('crashed')!;
+    expect(memo.title).toBe('Incident report');
+    expect(memo.lines.join(' ')).toMatch(/Money out: launch §19,900\. Net for the flight: −§19,900/);
+  });
+
+  it('no bridging allocation while a rocket parked on the pad could be recovered (no money from parking)', () => {
+    const { session } = setup();
+    session.newProgramme('Career', 'career');
+    session.career!.funds = 19_900 + 3_000; // after launch: 3,000, below the cheapest useful rocket
+    const before = session.career!.funds;
+    expect(session.launchRocket(STARTER_ROCKET).ok).toBe(true);
+    session.leaveFlight(); // back to the hub: nothing is being flown, the rocket stays on the pad
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(0);
+    expect(session.career!.funds).toBe(3_000);
+    session.clearPad('recover');
+    expect(session.career!.funds).toBeLessThan(before); // 3,000 + 95% of 19,900
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(0); // 21,905 on hand: not broke
+    // With nothing left to recover and too little money, the board does step in.
+    session.career!.funds = 100;
+    session.observe();
+    expect(session.career!.counters.allocations).toBe(1);
+    expect(session.career!.funds).toBe(20_000);
+  });
+
+  it("recovering a flight resumed from the tracking station quotes the original launch cost", () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.leaveFlight();
+    expect(session.fly(id).ok).toBe(true);
+    session.leaveFlight();
+    expect(session.recoverById(id)).toBe(true);
+    const text = session.memo.value!.lines.join(' ');
+    expect(text).toContain('Original launch cost: §19,900');
+    expect(text).toMatch(/Money in: recovery refund §18,905\./);
+  });
+});
+

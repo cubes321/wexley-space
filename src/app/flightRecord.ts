@@ -23,6 +23,8 @@ export interface FlightRecord {
   bodies: string[];
   /** Which programme flight this is (1 = the first launch); absent for a debug world. */
   flightNumber?: number;
+  /** Career mode: the first ledger entry of this flight (the launch charge), for the memo's money lines. */
+  ledgerFrom?: number;
 }
 
 export function newRecord(v: VesselState, flightNumber?: number): FlightRecord {

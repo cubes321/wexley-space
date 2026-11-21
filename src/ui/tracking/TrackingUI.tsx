@@ -47,6 +47,8 @@ export interface TrackingActions {
   rename(id: string, name: string): void;
   recover(id: string): void;
   canRecover(id: string): boolean;
+  /** Career mode: what recovering it now would pay ("§12,000 (on the range, 90%)"); null in sandbox or when it cannot be recovered. (S12) */
+  recoveryEstimate(id: string): string | null;
   terminate(id: string): void;
 }
 
@@ -99,6 +101,7 @@ function Detail({ row, model, actions }: { row: TrackingRow; model: TrackingMode
   const [confirm, setConfirm] = useState(false);
   const pic = model.picture.value;
   const canRecover = actions.canRecover(row.id);
+  const estimate = canRecover ? actions.recoveryEstimate(row.id) : null;
   const submitRename = () => {
     if (renaming !== null) actions.rename(row.id, renaming);
     setRenaming(null);
@@ -156,6 +159,12 @@ function Detail({ row, model, actions }: { row: TrackingRow; model: TrackingMode
         )}
         <dt>Mission time</dt>
         <dd>{formatMet(row.met)}</dd>
+        {estimate && (
+          <>
+            <dt>Recovery value</dt>
+            <dd data-readout="recovery">{estimate}</dd>
+          </>
+        )}
       </dl>
       <div class="wxt-actions">
         <button type="button" class="wxa-btn wxa-primary" data-action="Fly" onClick={() => actions.fly(row.id)}>
@@ -169,7 +178,7 @@ function Detail({ row, model, actions }: { row: TrackingRow; model: TrackingMode
           class="wxa-btn"
           data-action="Recover"
           disabled={!canRecover}
-          title={canRecover ? undefined : 'Only a vessel landed on the home world can be recovered'}
+          title={canRecover ? (estimate ? `Refund ${estimate}` : undefined) : 'Only a vessel landed on the home world can be recovered'}
           onClick={() => actions.recover(row.id)}
         >
           Recover
