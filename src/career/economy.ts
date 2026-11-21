@@ -15,7 +15,7 @@ import type { CareerContext, CareerNotice, CareerState, LedgerEntry } from './ty
  */
 
 /** Funds a new career starts with: two Intern Ones (19,900 each) and change. */
-export const STARTING_FUNDS = 45_000;
+export const STARTING_FUNDS = 40_000;
 /** Ledger entries kept (oldest dropped first). */
 export const LEDGER_LIMIT = 60;
 

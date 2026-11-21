@@ -61,7 +61,7 @@ describe('a career programme (scripted)', () => {
     session.newProgramme('Wexley Career Division', 'career');
     const career = () => session.career!;
     const events: SimEvent[] = [];
-    let funds = 45_000;
+    let funds = 40_000;
     expect(career().funds).toBe(funds);
 
     // --- Mission Control: sign the first four (advances 1,000 + 1,500 + 2,500 + 5,000) -----------------
@@ -152,7 +152,7 @@ describe('a career programme (scripted)', () => {
     expect(career().economy.flights).toEqual([]);
 
     // Hand calculation of the whole flight, written out once more.
-    expect(career().funds).toBe(45_000 + 10_000 - 19_900 + 40_000 + 4_000 + 16_000 + refund);
+    expect(career().funds).toBe(40_000 + 10_000 - 19_900 + 40_000 + 4_000 + 16_000 + refund);
 
     // The memo has the money in and out.
     const memo = session.memo.value!;

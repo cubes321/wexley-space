@@ -280,7 +280,7 @@ describe('game session: career mode (S12)', () => {
     expect(session.launchRocket(STARTER_ROCKET).ok).toBe(true);
     session.newProgramme('Career', 'career');
     expect(session.mode).toBe('career');
-    expect(session.career?.funds).toBe(45_000);
+    expect(session.career?.funds).toBe(40_000);
     expect(session.programme?.mode).toBe('career');
   });
 
@@ -300,13 +300,13 @@ describe('game session: career mode (S12)', () => {
     const { session } = setup();
     session.newProgramme('Career', 'career');
     session.launchRocket(STARTER_ROCKET);
-    expect(session.career!.funds).toBe(45_000 - 19_900);
+    expect(session.career!.funds).toBe(40_000 - 19_900);
     session.career!.funds += 99_999; // as if a contract paid out during the flight
     expect(session.revertToLaunch()).toBe(true);
-    expect(session.career!.funds).toBe(45_000 - 19_900);
+    expect(session.career!.funds).toBe(40_000 - 19_900);
     session.career!.funds += 99_999;
     expect(session.revertToBuilder()).toBe(true);
-    expect(session.career!.funds).toBe(45_000);
+    expect(session.career!.funds).toBe(40_000);
     expect(session.career!.ledger.map((e) => e.kind)).toEqual(['allocation']);
   });
 
@@ -322,10 +322,10 @@ describe('game session: career mode (S12)', () => {
     expect(again.session.canRevertToLaunch).toBe(true);
     again.session.career!.funds = 1;
     expect(again.session.revertToBuilder()).toBe(true);
-    expect(again.session.career!.funds).toBe(45_000);
+    expect(again.session.career!.funds).toBe(40_000);
     const third = setup();
     expect(third.session.importText(text).ok).toBe(true);
-    expect(third.session.career?.funds).toBe(45_000 - 19_900);
+    expect(third.session.career?.funds).toBe(40_000 - 19_900);
     expect(third.session.loadSlot(2).ok).toBe(false); // a different store: nothing in slot 2
   });
 
@@ -362,7 +362,7 @@ describe('game session: career mode (S12)', () => {
     const id = session['world'].state.activeVesselId!;
     expect(session.careerPort!.recoveryEstimate(id)).toMatchObject({ refund: 18_905, fraction: 0.95 });
     expect(session.recover()).toBe(true);
-    expect(session.career!.funds).toBe(45_000 - 19_900 + 18_905);
+    expect(session.career!.funds).toBe(40_000 - 19_900 + 18_905);
     expect(session.toasts.value.map((t) => t.kind)).toEqual(['charge', 'crew', 'payment', 'crew']);
     expect(session.memo.value!.lines.join(' ')).toMatch(/Money in: recovery refund §18,905\. Money out: launch §19,900\. Net for the flight: −§995/);
   });
@@ -378,7 +378,7 @@ describe('game session: career mode (S12)', () => {
     session.onEvents([{ type: 'vesselRemoved', ut: 1, vesselId: id, reason: 'crashed' }]);
     session.observe();
     expect(session.career!.economy.flights).toEqual([]);
-    expect(session.career!.funds).toBe(45_000 - 19_900);
+    expect(session.career!.funds).toBe(40_000 - 19_900);
     expect(session.programme!.stats.vesselsLost).toBe(1);
     const memo = session.lossMemo('crashed')!;
     expect(memo.title).toBe('Incident report');

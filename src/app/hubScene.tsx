@@ -179,7 +179,7 @@ function Hub({ ctx, model }: { ctx: GameContext; model: HubModel }) {
             <button type="button" class="wxh-door" data-door="research" onClick={() => ctx.scenes.goTo('research')}>
               <span class="wxt-kicker">Door 5</span>
               <h2>Research &amp; Development</h2>
-              <p>Where science becomes approved parts. Under construction.</p>
+              <p>Where science becomes approved parts.</p>
               <span class="wxh-status">Science on file: {career.science.toLocaleString('en-GB')}.</span>
             </button>
             <button type="button" class="wxh-door" data-door="staff" onClick={() => ctx.scenes.goTo('staff')}>
