@@ -76,3 +76,8 @@ Game
 - Audio has still not been reviewed for how it sounds.
 - Re-entry heat damage: wanted eventually (per-part limit, heat shield part, HUD warning).
 - The player has hand-played only briefly; controls feel is lightly tested.
+- Flight Training ends at orbit: a second lesson could cover the deorbit, re-entry and parachute.
+  Its lean east uses a limiter (no [A] past 24 degrees until SAS holds prograde) because a held
+  key turns Intern One faster and faster; without it a player who lets go on hearing "let go"
+  leans too far. The voice timing past the pad has been checked by scripted students and on
+  the pad by ear-log in the browser, not yet by a human flying with sound on.

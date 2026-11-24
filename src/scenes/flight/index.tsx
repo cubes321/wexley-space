@@ -182,7 +182,8 @@ export function createScene(): Scene {
     },
     leave: (to) => {
       const d = ctx.session.departure();
-      if (d.kind === 'doomed') {
+      // A training vehicle is a test world's: nothing to keep, nothing to ask.
+      if (d.kind === 'doomed' && !ctx.session.training) {
         setMenu(false);
         pausedBeforeLeave = ctx.paused;
         ctx.paused = true;
@@ -202,6 +203,11 @@ export function createScene(): Scene {
       if (!menus.leaving.value) return;
       ctx.paused = pausedBeforeLeave;
       menus.leaving.value = null;
+    },
+    training: () => ctx.session.training !== null,
+    restartTraining: () => {
+      ctx.session.restartTraining();
+      leave('flight', { message: 'Back on the pad. Flight Training resumes from the first control.' });
     },
     canRevertToLaunch: () => ctx.session.canRevertToLaunch,
     canRevertToBuilder: () => ctx.session.canRevertToBuilder,

@@ -14,7 +14,16 @@ import type {
 import { WARP_RATES } from '../../core/types';
 import { aeroLoads } from '../../core/flight/aerothermal';
 import { fuelSourceIds, getPartDef, vesselMassProps } from '../../core/vessel/massProps';
-import { nodeBurnVector, nodeBurnVectorAhead, nodeTiming, vesselPropulsion } from '../../core/orbit';
+import {
+  nodeBurnVector,
+  nodeBurnVectorAhead,
+  nodeTiming,
+  predictPatches,
+  stateToElements,
+  timeToApoapsis,
+  timeToPeriapsis,
+  vesselPropulsion,
+} from '../../core/orbit';
 
 /**
  * Everything the flight HUD shows, derived from the world state in one pure function so it can
@@ -72,6 +81,8 @@ export interface HudData {
   velocityFrame: VelocityFrame;
   /** The next manoeuvre node, if any (S7). */
   node: HudNode | null;
+  /** Whatever comes next along the path (apsis, node, SOI change, atmosphere, impact), or null. */
+  next: HudNextEvent | null;
   /** Inside an atmosphere right now (the aero readouts only mean something here). */
   inAir: boolean;
   /** Dynamic pressure "Q" (Pa). */
@@ -81,6 +92,56 @@ export interface HudData {
   /** Highest warp index there is (for the on-screen warp buttons). */
   maxWarpIndex: number;
   warpIndex: number;
+}
+
+export type NextEventKind = 'apoapsis' | 'periapsis' | 'node' | 'encounter' | 'escape' | 'atmosphere' | 'impact';
+
+/** The next thing to happen along the vessel's path, as the HUD shows it. */
+export interface HudNextEvent {
+  kind: NextEventKind;
+  /** "Apoapsis", "Pip encounter", "Atmosphere entry", ... */
+  label: string;
+  /** Seconds from now. */
+  timeTo: number;
+}
+
+/** Below this eccentricity the apsides are arbitrary points on a round orbit: no time to them. */
+const ROUND_ORBIT_E = 1e-3;
+/** An apsis less than this (s) away is where the vessel is now (just after a burn): the next one counts. */
+const AT_APSIS = 0.5;
+
+/**
+ * The soonest of: the next apoapsis or periapsis, the next manoeuvre node, the next sphere-of-
+ * influence change, atmosphere entry or impact (the last three from the same one-patch prediction
+ * the map draws). Null when landed or when nothing is ahead (a round orbit with no node). Inside
+ * an atmosphere the impact time is left out: it ignores drag, and a parachute makes it nonsense.
+ */
+export function nextEvent(v: VesselState, body: BodyDef, system: StarSystem, ut: number): HudNextEvent | null {
+  if (v.situation === 'landed') return null;
+  const sv = { pos: v.pos, vel: v.vel };
+  const el = v.situation === 'rails' && v.orbit ? v.orbit : stateToElements(sv, body.mu, ut);
+  const bound = el.a > 0 && el.e < 1;
+  const found: HudNextEvent[] = [];
+  if (el.e >= ROUND_ORBIT_E) {
+    const tPe = timeToPeriapsis(el, body.mu, ut);
+    if (tPe > AT_APSIS && Number.isFinite(tPe)) found.push({ kind: 'periapsis', label: 'Periapsis', timeTo: tPe });
+    const tAp = bound ? timeToApoapsis(el, body.mu, ut) : Infinity;
+    if (tAp > AT_APSIS) found.push({ kind: 'apoapsis', label: 'Apoapsis', timeTo: tAp });
+  }
+  const node = v.nodes?.[0];
+  if (node && node.ut > ut) found.push({ kind: 'node', label: 'Manoeuvre node', timeTo: node.ut - ut });
+  const patch = predictPatches(system, body.id, sv, ut, 1)[0];
+  if (patch && patch.endUt > ut && Number.isFinite(patch.endUt)) {
+    const t = patch.endUt - ut;
+    const other = patch.nextBodyId ? (system.bodies[patch.nextBodyId]?.name ?? patch.nextBodyId) : '';
+    if (patch.end === 'soiEnter') found.push({ kind: 'encounter', label: `${other} encounter`, timeTo: t });
+    else if (patch.end === 'soiExit') found.push({ kind: 'escape', label: `Leaving ${body.name}`, timeTo: t });
+    else if (patch.end === 'atmosphere' && !inAtmosphere(body, altitudeAt(body, v.pos))) found.push({ kind: 'atmosphere', label: 'Atmosphere entry', timeTo: t });
+    else if (patch.end === 'impact' && !inAtmosphere(body, altitudeAt(body, v.pos))) found.push({ kind: 'impact', label: `Impact on ${body.name}`, timeTo: t });
+  }
+  let best: HudNextEvent | null = null;
+  for (const e of found) if (Number.isFinite(e.timeTo) && (!best || e.timeTo < best.timeTo)) best = e;
+  return best;
 }
 
 /** The next manoeuvre node as the HUD shows it. */
@@ -201,6 +262,7 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
     propellant: propellantRows(v, catalogue),
     velocityFrame: velocityFrameFor(body, altitude),
     node: hudNode(v, body, catalogue, state.ut, system),
+    next: nextEvent(v, body, system, state.ut),
     inAir: inAtmosphere(body, altitude),
     dynamicPressure: loads.dynamicPressure,
     skinTemp: loads.skinTemp,

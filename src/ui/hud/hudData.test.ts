@@ -171,3 +171,51 @@ describe('node readout', () => {
     expect(Math.atan2(Math.sin(node.fromRadialOut! - want), Math.cos(node.fromRadialOut! - want))).toBeCloseTo(0, 6);
   });
 });
+
+describe('the next event along the path', () => {
+  /** The 80 km orbit fixture with the vessel's speed changed by `dv` (m/s, along its velocity). */
+  const orbitWith = (dv: number) => {
+    const state = loadFixture('orbit', sys, cat);
+    const v = state.vessels.find((x) => x.id === state.activeVesselId)!;
+    const speed = Math.hypot(v.vel.x, v.vel.y);
+    const k = (speed + dv) / speed;
+    v.vel = { x: v.vel.x * k, y: v.vel.y * k };
+    v.situation = 'flight';
+    v.orbit = null;
+    return state;
+  };
+  const next = (state: ReturnType<typeof loadFixture>) => computeHud(state, sys, cat)!.next;
+
+  it('is nothing on the pad, or on a round orbit with no node', () => {
+    expect(next(loadFixture('pad', sys, cat))).toBeNull();
+    expect(next(loadFixture('orbit', sys, cat))).toBeNull();
+  });
+
+  it('after a prograde burn, the apoapsis half an orbit on', () => {
+    const n = next(orbitWith(100))!;
+    expect(n.kind).toBe('apoapsis');
+    expect(n.label).toBe('Apoapsis');
+    expect(n.timeTo).toBeGreaterThan(1_000);
+  });
+
+  it('after a retrograde burn into the air, atmosphere entry before the periapsis', () => {
+    const n = next(orbitWith(-150))!;
+    expect(n.kind).toBe('atmosphere');
+    expect(n.label).toBe('Atmosphere entry');
+    expect(n.timeTo).toBeGreaterThan(0);
+  });
+
+  it('a manoeuvre node when it comes first', () => {
+    const state = loadFixture('orbit', sys, cat);
+    const v = state.vessels.find((x) => x.id === state.activeVesselId)!;
+    v.nodes = [{ id: 'n1', ut: state.ut + 90, prograde: 50, radial: 0 }];
+    expect(next(state)).toMatchObject({ kind: 'node', label: 'Manoeuvre node' });
+    expect(next(state)!.timeTo).toBeCloseTo(90, 6);
+  });
+
+  it('the Pip encounter on the transfer, when it comes before the apoapsis', () => {
+    const n = next(loadFixture('transfer', sys, cat))!;
+    expect(['encounter', 'apoapsis']).toContain(n.kind);
+    if (n.kind === 'encounter') expect(n.label).toBe('Pip encounter');
+  });
+});

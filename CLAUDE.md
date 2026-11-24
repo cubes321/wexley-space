@@ -73,6 +73,7 @@ Open a scene directly in a known state:
 /?scene=flight&fixture=<body>-orbit   low orbit of any body (pip-orbit, bombast-orbit, ...)
 /?scene=flight&fixture=pip-landed     also ochre-landed, veil-landed
 /?scene=hub   /?scene=tracking        resume the saved programme at the hub / tracking station
+/?scene=training                      Flight Training (guided first flight; a test world, never saved)
 ```
 
 Fixture worlds never write to storage. The default URL opens the start screen.

@@ -22,6 +22,9 @@ import {
   type SaveCheck,
 } from '../core/save';
 import { flightMemo, newRecord, observeRecord, type FlightRecord, type Memo } from './flightRecord';
+import { loadFixture } from './fixtures';
+import { trainingFacts } from './training/facts';
+import * as training from './training/steps';
 import {
   assessDeparture,
   padOccupants,
@@ -124,6 +127,15 @@ export class GameSession {
   private sceneName: string | null = null;
   /** Career mode: who was aboard each vessel lost this session (for the incident report). */
   private lostCrew = new Map<VesselId, string[]>();
+  /**
+   * Flight Training (`src/app/training`): the guided first flight, on a test world outside any
+   * programme. Null when not training; every way of replacing the world ends it.
+   */
+  training: training.TrainingState | null = null;
+  /** What the training card shows (null when not training); replaced whenever any of it changes. */
+  readonly trainingView = signal<TrainingView | null>(null);
+  /** "Keep flying" after the lesson: the card is put away, but this is still a training flight. */
+  private trainingCardAway = false;
 
   constructor(
     private readonly world: World,
@@ -234,6 +246,7 @@ export class GameSession {
 
   /** Start a fresh programme: an empty world at ut 0. Overwrites the autosave. */
   newProgramme(name: string, mode: ProgrammeMode = 'sandbox'): void {
+    this.endTraining();
     this.world.state = emptyWorldState();
     this.programme = newProgrammeMeta(name, this.home, mode);
     this.career = mode === 'career' ? career.newCareer(this.world.state.ut) : null;
@@ -282,6 +295,7 @@ export class GameSession {
         return (e as Error).message;
       }
     }
+    this.endTraining();
     this.career = c;
     this.toasts.value = [];
     this.careerEvents = [];
@@ -428,6 +442,7 @@ export class GameSession {
 
   /** Returns a message for the HUD. */
   quicksave(): string {
+    if (this.training) return 'Quicksaves are not part of Flight Training. Restart it from the Esc menu instead.';
     const r = this.saveToSlot('quick', 'Quicksave');
     if (!r.ok) return r.message;
     this.autosave('Quicksave');
@@ -436,6 +451,7 @@ export class GameSession {
 
   /** Returns a message for the HUD. */
   quickload(): string {
+    if (this.training) return 'No quickload during Flight Training. Restart it from the Esc menu instead.';
     const r = this.saves.read('quick');
     if (!r.ok) return 'empty' in r ? 'No quicksave on file.' : `No quickload: ${r.error}`;
     const err = this.adopt(r.save);
@@ -552,6 +568,7 @@ export class GameSession {
 
   /** Treat the current state as the start of a flight (fixtures, debug). Not a programme. */
   adoptCurrentState(): void {
+    this.endTraining();
     this.programme = null;
     this.career = null;
     this.tutorial = null;
@@ -605,6 +622,7 @@ export class GameSession {
     this.crewed.clear();
     for (const v of s.vessels) if (isCrewed(v, this.world.catalogue)) this.crewed.add(v.id);
     this.updateTutorial();
+    this.updateTraining();
     if (this.pendingAutosave) {
       const reason = this.pendingAutosave;
       this.pendingAutosave = null;
@@ -633,6 +651,7 @@ export class GameSession {
   // --- Flights and the fleet ---------------------------------------------------------------------
 
   get canRecover(): boolean {
+    if (this.training) return false; // there is no programme to recover it to
     const s = this.world.state;
     return canRecover(this.world.system, s.vessels.find((x) => x.id === s.activeVesselId));
   }
@@ -757,6 +776,85 @@ export class GameSession {
   setScene(name: string | null): void {
     this.sceneName = name;
     this.updateTutorial();
+    // Training happens in the flight and map views; going anywhere else ends it.
+    if (this.training && name !== 'flight' && name !== 'map') this.endTraining();
+  }
+
+  // --- Flight Training -------------------------------------------------------------------------------
+
+  /**
+   * Start Flight Training: Intern One on the pad of a test world (never saved; the programme on
+   * file is untouched). The caller then opens the flight scene.
+   */
+  startTraining(): void {
+    this.autosave('Flight Training'); // the programme in memory (if any) is about to be put aside
+    this.world.state = loadFixture('pad', this.world.system, this.world.catalogue);
+    this.adoptCurrentState();
+    this.training = training.newTraining();
+    this.trainingCardAway = false;
+    this.memo.value = null;
+    this.updateTraining();
+  }
+
+  /** Back to the pad and the first action step (the reading is not repeated). */
+  restartTraining(): void {
+    if (!this.training || !this.revertToLaunch()) return;
+    training.restartTraining(this.training);
+    this.trainingCardAway = false;
+    this.updateTraining();
+  }
+
+  /**
+   * "Keep flying" once the lesson is over: the card and the voice go, but it stays a training
+   * flight (the Esc menu still offers only Restart training and Main menu: there is no programme
+   * to go back to).
+   */
+  putTrainingCardAway(): void {
+    if (!this.training) return;
+    this.trainingCardAway = true;
+    this.trainingView.value = null;
+  }
+
+  endTraining(): void {
+    this.training = null;
+    if (this.trainingView.value) this.trainingView.value = null;
+  }
+
+  /** The Continue button on a reading step. */
+  continueTraining(): void {
+    if (!this.training) return;
+    training.continueTraining(this.training);
+    this.updateTraining();
+  }
+
+  /** Say the current instruction again. */
+  repeatTrainingLine(): void {
+    if (!this.training) return;
+    training.repeatLine(this.training);
+    this.updateTraining();
+  }
+
+  /** Bring the training up to date with the world (after every batch of steps). */
+  updateTraining(): void {
+    const t = this.training;
+    if (!t || this.trainingCardAway) return;
+    const s = this.world.state;
+    const rec = this.record;
+    const flown = !!rec && rec.vesselId === s.activeVesselId && rec.topSpeed > 5;
+    const facts = trainingFacts(s, this.world.system, this.world.catalogue, flown);
+    training.stepTraining(t, facts);
+    const step = training.currentStep(t);
+    const readout = facts.vessel && step.readout ? step.readout(facts.vessel) : null;
+    const v = this.trainingView.value;
+    if (v && v.step === step && v.advisory?.id === (t.advisory ?? undefined) && v.readout === readout && v.cue === t.cue) return;
+    this.trainingView.value = {
+      step,
+      advisory: training.advisoryById(t.advisory) ?? null,
+      readout,
+      cue: t.cue,
+      number: t.step + 1,
+      total: training.TRAINING_STEPS.length,
+    };
   }
 
   /** Bring the onboarding memos up to date with the world. */
@@ -802,4 +900,17 @@ export class GameSession {
     if (this.career && this.record.ledgerFrom !== undefined) memo.lines.push(...moneyLines(career.ledgerSince(this.career, this.record.ledgerFrom)));
     return memo;
   }
+}
+
+/** What the Flight Training card draws. */
+export interface TrainingView {
+  step: training.TrainingStep;
+  advisory: training.Advisory | null;
+  /** A live figure for this step ("Nose: 12° east"), or null. */
+  readout: string | null;
+  /** The line the instructor should be saying (the app plays it). */
+  cue: training.TrainingCue;
+  /** 1-based step number, and how many there are. */
+  number: number;
+  total: number;
 }

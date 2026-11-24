@@ -16,6 +16,10 @@ import type { PadPromptState } from './ui';
 import type { GameContext, Scene, SceneMount, SceneName } from './scene';
 import { SCENES } from './scenes';
 import { crewHooks } from '../career/scenes/staff/crewHooks';
+import { createGuideVoice } from '../audio/guide';
+import { TRAINING_VOICE_KEYS, trainingControls } from './training/steps';
+import { noseFromVertical } from './training/facts';
+import { trainingVoiceOn } from './training/TrainingCard';
 
 /**
  * Entry point: creates the renderer, the world, the scene manager and the game loop.
@@ -25,6 +29,7 @@ import { crewHooks } from '../career/scenes/staff/crewHooks';
  *   &fixture=pad|orbit|transfer   replace the world with a static snapshot first (a test
  *                                 world: never saved)
  *   &paused=1                     start with the simulation paused
+ *   ?scene=training               start Flight Training (the guided first flight; a test world)
  * Without a fixture, hub / tracking / builder resume the programme on file (or start one);
  * flight / map load the pad fixture.
  * Debug handle: window.__wex (see installDebug below).
@@ -133,7 +138,7 @@ async function boot(): Promise<void> {
 
   // --- URL parameters ------------------------------------------------------------------------
   const query = new URLSearchParams(window.location.search);
-  const sceneParam = (query.get('scene') ?? 'start') as SceneName;
+  const sceneParam = (query.get('scene') ?? 'start') as SceneName | 'training';
   const fixtureParam = query.get('fixture') as FixtureName | null;
   ctx.paused = query.get('paused') === '1';
   const applyFixture = (name: FixtureName): void => {
@@ -142,9 +147,13 @@ async function boot(): Promise<void> {
   };
   if (fixtureParam) applyFixture(fixtureParam);
   else if (sceneParam === 'flight' || sceneParam === 'map') applyFixture('pad');
-  let startScene: SceneName = SCENES[sceneParam] ? sceneParam : 'start';
+  let startScene: SceneName = sceneParam !== 'training' && SCENES[sceneParam] ? sceneParam : 'start';
+  if (sceneParam === 'training') {
+    session.startTraining();
+    startScene = 'flight';
+  }
   const PROGRAMME_SCENES: SceneName[] = ['hub', 'tracking', 'builder', 'missions', 'research', 'staff'];
-  if (!fixtureParam && PROGRAMME_SCENES.includes(sceneParam)) {
+  if (!fixtureParam && sceneParam !== 'training' && PROGRAMME_SCENES.includes(sceneParam)) {
     // Resume the programme on file; start one only if there is none. An unreadable save is
     // never overwritten: the start screen reports it instead.
     if (session.continueInfo() === null) session.newProgramme('');
@@ -180,6 +189,14 @@ async function boot(): Promise<void> {
         crewPrompt.value = null;
         if (bp && launch) launchNow(bp);
       },
+      onTrainingRestart: () => {
+        session.restartTraining();
+        goTo('flight', { message: 'Back on the pad. Flight Training resumes from the first control.' });
+      },
+      onTrainingLeave: () => {
+        session.endTraining();
+        goTo('start');
+      },
     }),
     overlay,
   );
@@ -190,6 +207,10 @@ async function boot(): Promise<void> {
     // Hub and tracking station: only time warp reaches the world.
     if (currentScene?.flightInput === false) return input.sampleWarpOnly();
     const kb = input.sample();
+    // Flight Training's hand on the controls: warp down for the burn, the lean limiter.
+    const tv = session.trainingView.value;
+    const flying = tv && world.state.vessels.find((v) => v.id === world.state.activeVesselId);
+    if (tv && flying) return trainingControls(tv.step, noseFromVertical(flying), flying.sasMode, world.state.warpIndex, kb);
     if (!autopilot) return kb;
     const ap = autopilot.mode === 'ascend' ? autopilot.pilot.ascend(world) : autopilot.pilot.descend(world);
     if (autopilot.pilot.phase === 'orbit' && autopilot.mode === 'ascend') autopilot = null;
@@ -258,6 +279,9 @@ async function boot(): Promise<void> {
   };
   (window as unknown as { __wex: typeof debug }).__wex = debug;
 
+  // --- Flight Training's instructor (voice lines; the card is in the overlay) -------------------
+  const guide = createGuideVoice(TRAINING_VOICE_KEYS);
+
   // --- Main loop ---------------------------------------------------------------------------------
   goTo(startScene);
 
@@ -270,6 +294,7 @@ async function boot(): Promise<void> {
       input.drain();
     }
     currentScene?.frame(realDt);
+    guide.frame(trainingVoiceOn.value ? (session.trainingView.value?.cue ?? null) : null, ctx.paused);
   });
 }
 
