@@ -26,6 +26,7 @@ export function AppOverlay({
   onCrewChoice,
   onTrainingRestart,
   onTrainingLeave,
+  onTrainingNext,
 }: {
   session: GameSession;
   scene: Signal<SceneName | null>;
@@ -36,6 +37,8 @@ export function AppOverlay({
   /** Flight Training's Restart and Leave buttons. */
   onTrainingRestart?: () => void;
   onTrainingLeave?: () => void;
+  /** The end of a lesson: start the next one. */
+  onTrainingNext?: (lesson: number) => void;
 }) {
   const prompt = padPrompt.value;
   const crewFor = crewPrompt?.value ?? null;
@@ -62,7 +65,7 @@ export function AppOverlay({
       )}
       {name === 'flight' && <FundsChip session={session} />}
       <HintCard session={session} scene={name} />
-      <TrainingCard session={session} scene={name} onRestart={() => onTrainingRestart?.()} onLeave={() => onTrainingLeave?.()} />
+      <TrainingCard session={session} scene={name} onRestart={() => onTrainingRestart?.()} onLeave={() => onTrainingLeave?.()} onNext={(n) => onTrainingNext?.(n)} />
       <Toasts session={session} />
       <MemoOverlay session={session} />
     </>

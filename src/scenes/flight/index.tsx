@@ -205,9 +205,10 @@ export function createScene(): Scene {
       menus.leaving.value = null;
     },
     training: () => ctx.session.training !== null,
+    trainingRestartPlace: () => ctx.session.trainingLesson?.restartPlace ?? 'Back on the pad',
     restartTraining: () => {
       ctx.session.restartTraining();
-      leave('flight', { message: 'Back on the pad. Flight Training resumes from the first control.' });
+      leave('flight', { message: ctx.session.trainingRestartMessage });
     },
     canRevertToLaunch: () => ctx.session.canRevertToLaunch,
     canRevertToBuilder: () => ctx.session.canRevertToBuilder,

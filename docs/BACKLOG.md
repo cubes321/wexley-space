@@ -76,8 +76,15 @@ Game
 - Audio has still not been reviewed for how it sounds.
 - Re-entry heat damage: wanted eventually (per-part limit, heat shield part, HUD warning).
 - The player has hand-played only briefly; controls feel is lightly tested.
-- Flight Training ends at orbit: a second lesson could cover the deorbit, re-entry and parachute.
-  Its lean east uses a limiter (no [A] past 24 degrees until SAS holds prograde) because a held
+- Flight Training lesson 2 ("Coming home": deorbit, re-entry, parachute) is checked by scripted
+  students and driven from the console in the browser, not yet flown by a human with sound on.
+  Its parachute call comes at 380 m/s (95% of the Golden Parachute's 400), measured 1.2 to 3.3 km
+  above the ground and falling at 230 to 320 m/s: 4 to 9 seconds before the last safe moment
+  (about 300 m up). Scripted students who react within 5 s land; at 7 s they crash. If humans
+  find it tight, options: a brake burn with the leftover propellant before the parachute (the
+  autopilot's `brake`), or let [Space] arm the parachute early so it opens itself when safe.
+  The lesson starts from the orbit fixture, not from the player's own lesson 1 orbit.
+- Lesson 1's lean east uses a limiter (no [A] past 24 degrees until SAS holds prograde) because a held
   key turns Intern One faster and faster; without it a player who lets go on hearing "let go"
   leans too far. The voice timing past the pad has been checked by scripted students and on
   the pad by ear-log in the browser, not yet by a human flying with sound on.

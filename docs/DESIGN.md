@@ -151,7 +151,12 @@ A guided first flight outside career and sandbox: "Flight training" on the start
 `/?scene=training`) puts Intern One on the pad of a test world, never saved, and a card plus a
 training officer's voice (Kokoro `bf_emma`, distinct from the announcer) talk the player through
 SAS, throttle, staging, the lean east, the gravity turn, cutting at 80 km, coasting with warp
-and the circularising burn, with corrections when things go wrong. Ends at orbit. Code:
+and the circularising burn, with corrections when things go wrong. Lesson 2, "Coming home"
+("Training: coming home", the button at the end of lesson 1, or `/?scene=training&lesson=2`),
+starts from the 80 km orbit fixture: SAS retrograde, the deorbit burn (cut below 30 km; anything
+from +50 to -300 km is proven to land), warp to the air, re-entry with up to 4x warp, then the
+parachute. [Space] is locked while it would open a parachute faster than 95% of its safe speed,
+and warp stops 12 km above the ground so the parachute moment is met at 1x. Code:
 `src/app/training/` (pure steps and their facts, the card), `src/audio/guide.ts` (the voice),
 `public/voice/training/` (script and clips; `scripts/render-voice.py` re-renders them),
 `tests/trainingFlight.test.ts` (scripted students fly it by the card).

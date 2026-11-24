@@ -13,8 +13,9 @@ import { APP_CSS, Buttons } from './ui';
  * autosave, "New programme" starts an empty one (asking first if there is one on file) in
  * Career or Sandbox mode (S12), and "Load or import" lists the save slots and takes an exported
  * file. "Flight training" is the guided first flight (`src/app/training`): Intern One on the pad
- * of a test world, with a card and a training officer's voice walking the player into orbit. It is
- * outside any programme, and nothing about it is saved.
+ * of a test world, with a card and a training officer's voice walking the player into orbit;
+ * "Training: coming home" is its second lesson, from orbit back to the ground by parachute. Both
+ * are outside any programme, and nothing about them is saved.
  * Behind it, a still picture of Brindle's limb under a starfield.
  */
 
@@ -38,9 +39,9 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
     if (r.ok) go(r);
     else setError(r.message);
   };
-  const train = () => {
-    ctx.session.startTraining();
-    ctx.scenes.goTo('flight', { message: 'Flight Training. Learning & Development will talk you through it.' });
+  const train = (lesson: number) => {
+    ctx.session.startTraining(lesson);
+    ctx.scenes.goTo('flight', { message: `Flight Training, lesson ${lesson}. Learning & Development will talk you through it.` });
   };
   const start = () => {
     ctx.session.newProgramme(name, kind);
@@ -115,7 +116,8 @@ function StartScreen({ ctx }: { ctx: GameContext }) {
               onClick: cont,
             },
             { label: 'New programme', primary: !onFile, onClick: () => setMode('new') },
-            { label: 'Flight training', title: 'A guided first flight to orbit, with voice instructions. Nothing is saved.', onClick: train },
+            { label: 'Flight training', title: 'Lesson 1: a guided first flight to orbit, with voice instructions. Nothing is saved.', onClick: () => train(1) },
+            { label: 'Training: coming home', title: 'Lesson 2: from orbit back to the ground, by parachute, with voice instructions. Nothing is saved.', onClick: () => train(2) },
             { label: 'Load or import', onClick: () => setMode('load') },
           ]}
         />

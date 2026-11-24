@@ -18,7 +18,7 @@ import { SCENES } from './scenes';
 import { crewHooks } from '../career/scenes/staff/crewHooks';
 import { createGuideVoice } from '../audio/guide';
 import { TRAINING_VOICE_KEYS, trainingControls } from './training/steps';
-import { noseFromVertical } from './training/facts';
+import { controlFacts } from './training/facts';
 import { trainingVoiceOn } from './training/TrainingCard';
 
 /**
@@ -30,6 +30,7 @@ import { trainingVoiceOn } from './training/TrainingCard';
  *                                 world: never saved)
  *   &paused=1                     start with the simulation paused
  *   ?scene=training               start Flight Training (the guided first flight; a test world)
+ *   ?scene=training&lesson=2      ...its second lesson, coming home from orbit
  * Without a fixture, hub / tracking / builder resume the programme on file (or start one);
  * flight / map load the pad fixture.
  * Debug handle: window.__wex (see installDebug below).
@@ -149,7 +150,7 @@ async function boot(): Promise<void> {
   else if (sceneParam === 'flight' || sceneParam === 'map') applyFixture('pad');
   let startScene: SceneName = sceneParam !== 'training' && SCENES[sceneParam] ? sceneParam : 'start';
   if (sceneParam === 'training') {
-    session.startTraining();
+    session.startTraining(Number(query.get('lesson') ?? 1) || 1);
     startScene = 'flight';
   }
   const PROGRAMME_SCENES: SceneName[] = ['hub', 'tracking', 'builder', 'missions', 'research', 'staff'];
@@ -191,7 +192,11 @@ async function boot(): Promise<void> {
       },
       onTrainingRestart: () => {
         session.restartTraining();
-        goTo('flight', { message: 'Back on the pad. Flight Training resumes from the first control.' });
+        goTo('flight', { message: session.trainingRestartMessage });
+      },
+      onTrainingNext: (lesson: number) => {
+        session.startTraining(lesson);
+        goTo('flight', { message: `Flight Training, lesson ${lesson}: ${session.trainingLesson?.title ?? ''}.` });
       },
       onTrainingLeave: () => {
         session.endTraining();
@@ -207,10 +212,10 @@ async function boot(): Promise<void> {
     // Hub and tracking station: only time warp reaches the world.
     if (currentScene?.flightInput === false) return input.sampleWarpOnly();
     const kb = input.sample();
-    // Flight Training's hand on the controls: warp down for the burn, the lean limiter.
+    // Flight Training's hand on the controls: warp down for the burn, the lean limiter, the parachute lock.
     const tv = session.trainingView.value;
-    const flying = tv && world.state.vessels.find((v) => v.id === world.state.activeVesselId);
-    if (tv && flying) return trainingControls(tv.step, noseFromVertical(flying), flying.sasMode, world.state.warpIndex, kb);
+    const facts = tv && controlFacts(world.state, HALDEN_SYSTEM, PART_CATALOGUE);
+    if (tv && facts) return trainingControls(tv.step, facts, kb);
     if (!autopilot) return kb;
     const ap = autopilot.mode === 'ascend' ? autopilot.pilot.ascend(world) : autopilot.pilot.descend(world);
     if (autopilot.pilot.phase === 'orbit' && autopilot.mode === 'ascend') autopilot = null;

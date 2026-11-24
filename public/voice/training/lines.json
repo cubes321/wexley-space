@@ -1,5 +1,5 @@
 {
-  "about": "Flight Training voice lines: the Learning & Development training officer, who talks the player through the first flight. One key per training step and per advisory (src/app/training/steps.ts), each with a clip <key>.mp3 beside this file. Generated offline with Kokoro TTS (voice bf_emma, speed 0.95) by scripts/render-voice.py: silence trimmed, mono 24 kHz MP3 at 24 kbps, levelled to the announcer's clips (speech averaging about -26 dB).",
+  "about": "Flight Training voice lines: the Learning & Development training officer, who talks the player through the first flight (lesson 1, to orbit) and back down (lesson 2, coming home). One key per training step and per advisory (src/app/training/steps.ts), each with a clip <key>.mp3 beside this file. Generated offline with Kokoro TTS (voice bf_emma, speed 0.95) by scripts/render-voice.py: silence trimmed, mono 24 kHz MP3 at 24 kbps, levelled to the announcer's clips (speech averaging about -26 dB).",
   "voice": "kokoro:bf_emma",
   "speed": 0.95,
   "lines": {
@@ -20,7 +20,7 @@
     "prepare": "Approaching the apoapsis. At the top we burn prograde. That adds sideways speed, and lifts the low side of the orbit out of the atmosphere. Stand by.",
     "burn": "Burn now. Z, full throttle.",
     "circularise": "Keep burning, and watch the periapsis climb. Cut the engine once it passes seventy kilometres.",
-    "orbit": "Orbit achieved. Congratulations. Intern One is in a stable orbit, and that concludes Flight Training. Your certificate of completion is in the internal post.",
+    "orbit": "Orbit achieved. Congratulations. Intern One is in a stable orbit, and that concludes the first lesson. When you are ready, lesson two brings an Intern One home.",
     "lost": "The vehicle has been lost. Not to worry, we have several. Restart the training and we will go again.",
     "falling": "We are coming back down, so this attempt will not reach orbit. Restart the training when you are ready.",
     "stage-now": "That stage is empty. Press space to drop it, and light the next one.",
@@ -33,6 +33,22 @@
     "top-up": "Air drag is pulling the apoapsis down. Press Z to top it back up, then X.",
     "need-prograde": "Point prograde for the burn. Press T until stability assist reads prograde.",
     "keep-burning": "Not yet. The periapsis is still inside the atmosphere. Press Z, and keep burning.",
-    "cut-orbit": "That is orbit. Cut the engine. X."
+    "cut-orbit": "That is orbit. Cut the engine. X.",
+    "home-welcome": "Welcome to lesson two, coming home. An Intern One upper stage is in orbit, eighty kilometres up. To come home, we slow down. A short burn backwards lowers the periapsis into the atmosphere, the air does most of the braking, and the parachute does the rest. Press continue when you are ready.",
+    "retrograde": "Press T until stability assist reads retrograde. The nose turns round, to face back along your path.",
+    "turn": "Hands off while it turns. On the attitude dial, the nose swings round to the retrograde marker.",
+    "deorbit": "Press Z for full throttle. The periapsis drops very quickly, so keep a finger on X, and cut the engine as soon as it reads below thirty kilometres.",
+    "deorbit-cut": "Press X as soon as the periapsis is below thirty kilometres. A little lower does no harm.",
+    "fall": "Engine off. The periapsis is inside the atmosphere, so Brindle will catch us. There is nothing more to burn. Press the full stop key to speed up time. The warp slows by itself at the top of the air.",
+    "entry": "Into the air. The atmosphere does the braking now, so watch the surface speed fall. Up to four times warp works in the air. The space bar stays locked until the parachute is safe to open, and I will stop the warp before then.",
+    "chute-wait": "The parachute tears off if it opens too fast. Wait for my word, with a finger on the space bar.",
+    "chute": "Press space now, to open the parachute.",
+    "touchdown": "The parachute is open. Hands off. It brings Intern One down at a walking pace. Speed up time if you like.",
+    "home": "Welcome home. Intern One is down in one piece. That concludes Flight Training: up, round, and back again. Your certificate of completion is in the internal post, along with a parking permit.",
+    "chute-gone": "The parachute is gone, and Intern One cannot land without it. Restart the lesson, and we will go again.",
+    "wait-turn": "Not yet. The nose has not come round. Press X to cut the engine, and wait for it.",
+    "need-retrograde": "Press T until stability assist reads retrograde. The burn has to point backwards.",
+    "lower": "The periapsis is still too high. We would only skim the air, and stay up. Press Z again, briefly, and cut below thirty kilometres.",
+    "chute-now": "Open the parachute now. Space."
   }
 }

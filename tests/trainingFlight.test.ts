@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { loadFixture } from '../src/app/fixtures';
 import { SimLoop } from '../src/app/loop';
 import { trainingFacts } from '../src/app/training/facts';
-import { continueTraining, currentStep, newTraining, trainingControls, stepTraining, TARGET_APOAPSIS, TARGET_PERIAPSIS, type TrainingState } from '../src/app/training/steps';
-import type { ControlInput, World } from '../src/core/types';
+import { continueTraining, currentStep, HOME_STEPS, newTraining, trainingControls, stepTraining, TARGET_APOAPSIS, TARGET_PERIAPSIS, type TrainingState } from '../src/app/training/steps';
+import type { ControlInput, SasMode, SimEvent, World } from '../src/core/types';
 import { NEUTRAL_INPUT } from '../src/core/types';
 import { createWorld } from '../src/core/world';
 import { PART_CATALOGUE } from '../src/data/parts';
@@ -148,7 +148,7 @@ function fly(student: Student): Flight {
       else input.rotate = 1;
     }
     // What the app does to every tick's input during training (warp stop, lean limiter).
-    loop.tick(world, trainingControls(step, v.nose, v.sasMode, world.state.warpIndex, input));
+    loop.tick(world, trainingControls(step, v, input));
   }
   const v = trainingFacts(world.state, HALDEN_SYSTEM, PART_CATALOGUE, false).vessel;
   return { reached: currentStep(t).id, steps, advisories, periapsis: v?.periapsis ?? NaN, apoapsis: v?.apoapsis ?? NaN };
@@ -190,5 +190,222 @@ describe('Flight Training, flown by the book', () => {
     const f = fly({ delay: 20, release: 90, warp: 4 });
     expect(f.advisories).toContain('falling');
     expect(f.reached).not.toBe('orbit');
+  });
+});
+
+// --- Lesson 2: coming home ----------------------------------------------------------------------
+
+interface HomeStudent {
+  /** Reaction time (ticks) after a new step or advisory. */
+  delay: number;
+  /** Time warp asked for on the way down to the air (rails), and in the air (physics, at most 3). */
+  warp: number;
+  airWarp: number;
+  /** Extra ticks before obeying "cut the engine now" (the burn overshoots). */
+  cutLate?: number;
+  /** Cuts the deorbit burn on their own once the periapsis reads this (m), before being told. */
+  cutAt?: number;
+  /** After the deorbit, sets SAS to this and leaves it there all the way down. */
+  sasAfterBurn?: SasMode;
+  /** Presses [Space] every half second from the deorbit burn on. */
+  mashSpace?: boolean;
+}
+
+interface HomeFlight {
+  reached: string;
+  steps: string[];
+  advisories: string[];
+  landed: boolean;
+  crashed: boolean;
+  chute: string;
+  /** Height above the ground (m) and air speed (m/s) when the parachute came out. */
+  chuteAt: { height: number; speed: number } | null;
+  /** When the card first asked for the parachute: height above the ground (m), descent rate (m/s), warp index. */
+  chuteCall: { height: number; sink: number; warp: number } | null;
+}
+
+/**
+ * Lesson 2 flown by a student who does what the card says, a moment after it says it. Starts in
+ * the 80 km orbit fixture, as the lesson does.
+ */
+function flyHome(student: HomeStudent): HomeFlight {
+  const world: World = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
+  world.state = loadFixture('orbit', HALDEN_SYSTEM, PART_CATALOGUE);
+  const loop = new SimLoop();
+  const t: TrainingState = newTraining(2);
+  const steps: string[] = [];
+  const advisories: string[] = [];
+  const events: SimEvent[] = [];
+  let shownFor = 0;
+  let lastShown = '';
+  let pressed = false;
+  let cutEarly = false;
+  let chuteAt: HomeFlight['chuteAt'] = null;
+  let chuteCall: HomeFlight['chuteCall'] = null;
+
+  for (let tick = 0; tick < 60 * 60 * 40; tick++) {
+    const facts = trainingFacts(world.state, HALDEN_SYSTEM, PART_CATALOGUE, true);
+    stepTraining(t, facts);
+    const step = currentStep(t);
+    const shown = `${step.id}|${t.advisory ?? ''}`;
+    if (shown !== lastShown) {
+      lastShown = shown;
+      shownFor = 0;
+      pressed = false;
+      if (steps.at(-1) !== step.id) steps.push(step.id);
+      if (t.advisory) advisories.push(t.advisory);
+    }
+    shownFor++;
+    const v = facts.vessel;
+    if (!v) break;
+    if (!chuteAt && v.chute === 'open') chuteAt = { height: Math.round(v.heightAboveGround), speed: Math.round(v.airSpeed) };
+    if (!chuteCall && step.id === 'chute') chuteCall = { height: Math.round(v.heightAboveGround), sink: Math.round(-v.verticalSpeed), warp: world.state.warpIndex };
+    if (step.kind === 'end' || t.advisory === 'chute-gone') break;
+
+    let input: ControlInput = { ...NEUTRAL_INPUT };
+    const react = shownFor >= student.delay;
+    const once = (patch: Partial<ControlInput>) => {
+      if (react && !pressed) {
+        pressed = true;
+        input = { ...input, ...patch };
+      }
+    };
+    const toRetrograde = () => {
+      if (react && v.sasMode !== 'retrograde' && tick % 20 === 0) input.sasCycle = true;
+    };
+    const warpTo = (want: number) => {
+      if (react) input.warpStep = world.state.warpIndex < want ? 1 : world.state.warpIndex > want ? -1 : 0;
+    };
+
+    if (t.advisory) {
+      switch (t.advisory) {
+        case 'cut-now':
+          if (shownFor >= student.delay + (student.cutLate ?? 0) && !pressed) {
+            pressed = true;
+            input.throttleSet = 0;
+          }
+          break;
+        case 'wait-turn':
+          once({ throttleSet: 0 });
+          break;
+        case 'lower':
+          once({ throttleSet: 1 });
+          break;
+        case 'need-retrograde':
+          toRetrograde();
+          break;
+        case 'chute-now':
+          once({ stage: true });
+          break;
+        default:
+          throw new Error(`the student does not know what to do about "${t.advisory}" at ${step.id}`);
+      }
+    } else {
+      switch (step.id) {
+        case 'home-welcome':
+          if (react) continueTraining(t);
+          break;
+        case 'retrograde':
+          toRetrograde();
+          break;
+        case 'deorbit':
+          once({ throttleSet: 1 });
+          break;
+        case 'deorbit-cut':
+          if (student.cutAt !== undefined && v.periapsis <= student.cutAt && !cutEarly) {
+            cutEarly = true;
+            input.throttleSet = 0;
+          }
+          break;
+        case 'fall':
+          warpTo(v.situation === 'rails' ? student.warp : student.airWarp);
+          break;
+        case 'entry':
+        case 'touchdown':
+          warpTo(student.airWarp);
+          break;
+        case 'chute':
+          once({ stage: true });
+          break;
+        default:
+          break;
+      }
+    }
+    const afterBurn = ['fall', 'entry', 'chute-wait', 'chute', 'touchdown'].includes(step.id);
+    if (student.sasAfterBurn && afterBurn && v.sasMode !== student.sasAfterBurn) input.sasMode = student.sasAfterBurn;
+    if (student.mashSpace && (afterBurn || step.id === 'deorbit-cut') && tick % 30 === 0) input.stage = true;
+    loop.tick(world, trainingControls(step, v, input), events);
+  }
+  const v = trainingFacts(world.state, HALDEN_SYSTEM, PART_CATALOGUE, true).vessel;
+  return {
+    reached: currentStep(t).id,
+    steps,
+    advisories,
+    landed: v?.situation === 'landed',
+    crashed: events.some((e) => e.type === 'crashed'),
+    chute: v?.chute ?? 'lost',
+    chuteAt,
+    chuteCall,
+  };
+}
+
+const HOME_ALL = HOME_STEPS.map((s) => s.id);
+
+describe('Flight Training lesson 2, flown by the book', () => {
+  const landedSafely = (f: HomeFlight, what: string) => {
+    expect(f.reached, `${what}: ${f.steps.join(' > ')} | ${f.advisories.join(', ')}`).toBe('home');
+    expect(f.landed, what).toBe(true);
+    expect(f.crashed, what).toBe(false);
+    expect(f.chute, what).toBe('open');
+  };
+
+  it('a quick student comes home through every step in order', { timeout: 60_000 }, () => {
+    const f = flyHome({ delay: 10, warp: 8, airWarp: 3 });
+    landedSafely(f, 'quick');
+    expect(f.steps).toEqual(HOME_ALL);
+    expect(f.advisories.filter((a) => a !== 'cut-now')).toEqual([]);
+  });
+
+  it('slow students, late on the cut and on the parachute, still come home', { timeout: 120_000 }, () => {
+    for (const [delay, cutLate] of [
+      [60, 60],
+      [90, 300],
+      [150, 900],
+      // Five seconds to react to each line: the margin measured at the hardest landing sites.
+      [300, 0],
+      [300, 120],
+    ]) {
+      const f = flyHome({ delay, cutLate, warp: 6, airWarp: 3 });
+      landedSafely(f, `delay ${delay}, cut ${cutLate} ticks late`);
+    }
+  });
+
+  it('warp is back at 1x when the card calls for the parachute, however fast the student warped', { timeout: 60_000 }, () => {
+    for (const cutLate of [0, 600]) {
+      const f = flyHome({ delay: 20, cutLate, warp: 8, airWarp: 3 });
+      expect(f.chuteCall?.warp, `cut ${cutLate} ticks late`).toBe(0);
+      // Measured: the call comes 1.2 to 3.3 km above the ground, falling at 230 to 320 m/s.
+      expect(f.chuteCall!.height).toBeGreaterThan(1_000);
+    }
+  });
+
+  it('a student who cuts too early is sent back to lower the periapsis', { timeout: 60_000 }, () => {
+    const f = flyHome({ delay: 20, cutAt: 55_000, warp: 6, airWarp: 3 });
+    expect(f.advisories).toContain('lower');
+    landedSafely(f, 'cut early');
+  });
+
+  it('re-entry does not depend on the SAS mode: hold, prograde and off come down too', { timeout: 120_000 }, () => {
+    for (const sas of ['hold', 'prograde', 'off'] as const) landedSafely(flyHome({ delay: 20, warp: 6, airWarp: 3, sasAfterBurn: sas }), `SAS ${sas}`);
+  });
+
+  it('[Space] pressed all the way down cannot tear the parachute off', { timeout: 60_000 }, () => {
+    const f = flyHome({ delay: 20, warp: 6, airWarp: 3, mashSpace: true });
+    landedSafely(f, 'space masher');
+    expect(f.chuteAt!.speed).toBeLessThan(400);
+  });
+
+  it('a student who never warps still lands (the long way)', { timeout: 120_000 }, () => {
+    landedSafely(flyHome({ delay: 30, warp: 0, airWarp: 0 }), 'no warp');
   });
 });

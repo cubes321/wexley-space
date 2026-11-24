@@ -43,6 +43,7 @@ FIRST FLIGHT
 
   New to rocketry? Choose "Flight training" on the start screen. A training officer talks
   you through your first trip to orbit, step by step, out loud. (Have the sound on.)
+  "Training: coming home" is the second lesson: from orbit back to the ground by parachute.
   Nothing in training is saved, and it does not touch your programme.
 
   Or on your own:

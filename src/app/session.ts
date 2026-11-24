@@ -783,20 +783,32 @@ export class GameSession {
   // --- Flight Training -------------------------------------------------------------------------------
 
   /**
-   * Start Flight Training: Intern One on the pad of a test world (never saved; the programme on
-   * file is untouched). The caller then opens the flight scene.
+   * Start a Flight Training lesson on a test world (never saved; the programme on file is
+   * untouched): lesson 1 puts Intern One on the pad, lesson 2 starts with its upper stage in an
+   * 80 km orbit. The caller then opens the flight scene.
    */
-  startTraining(): void {
+  startTraining(lesson = 1): void {
     this.autosave('Flight Training'); // the programme in memory (if any) is about to be put aside
-    this.world.state = loadFixture('pad', this.world.system, this.world.catalogue);
+    const l = training.LESSONS[lesson - 1] ?? training.LESSONS[0];
+    this.world.state = loadFixture(l.fixture, this.world.system, this.world.catalogue);
     this.adoptCurrentState();
-    this.training = training.newTraining();
+    this.training = training.newTraining(l.number);
     this.trainingCardAway = false;
     this.memo.value = null;
     this.updateTraining();
   }
 
-  /** Back to the pad and the first action step (the reading is not repeated). */
+  /** The lesson running (null when not training). */
+  get trainingLesson(): training.TrainingLesson | null {
+    return this.training ? training.lessonOf(this.training) : null;
+  }
+
+  /** What Restart does, for the menus and the toast ("Back on the pad. ..."). */
+  get trainingRestartMessage(): string {
+    return `${this.trainingLesson?.restartPlace ?? 'Back on the pad'}. Flight Training resumes from the first control.`;
+  }
+
+  /** Back to where the lesson started (the pad, or orbit) and its first action step (the reading is not repeated). */
   restartTraining(): void {
     if (!this.training || !this.revertToLaunch()) return;
     training.restartTraining(this.training);
@@ -847,13 +859,16 @@ export class GameSession {
     const readout = facts.vessel && step.readout ? step.readout(facts.vessel) : null;
     const v = this.trainingView.value;
     if (v && v.step === step && v.advisory?.id === (t.advisory ?? undefined) && v.readout === readout && v.cue === t.cue) return;
+    const lesson = training.lessonOf(t);
     this.trainingView.value = {
       step,
-      advisory: training.advisoryById(t.advisory) ?? null,
+      advisory: training.currentAdvisory(t) ?? null,
       readout,
       cue: t.cue,
       number: t.step + 1,
-      total: training.TRAINING_STEPS.length,
+      total: lesson.steps.length,
+      lesson: lesson.number,
+      nextLesson: training.LESSONS[lesson.number] ? lesson.number + 1 : null,
     };
   }
 
@@ -910,7 +925,10 @@ export interface TrainingView {
   readout: string | null;
   /** The line the instructor should be saying (the app plays it). */
   cue: training.TrainingCue;
-  /** 1-based step number, and how many there are. */
+  /** 1-based step number, and how many there are in this lesson. */
   number: number;
   total: number;
+  /** The lesson (1-based), and the one after it (null after the last). */
+  lesson: number;
+  nextLesson: number | null;
 }
