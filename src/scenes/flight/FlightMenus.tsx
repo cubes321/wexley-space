@@ -42,6 +42,8 @@ export interface FlightMenuActions {
   revertNote: () => string | null;
   /** Flight Training is running: the menus offer only Restart training and Main menu. */
   training: () => boolean;
+  /** Where Restart puts the player ("Back on the pad", "Back in orbit"). */
+  trainingRestartPlace: () => string;
   restartTraining(): void;
 }
 
@@ -66,7 +68,7 @@ export function FlightMenus({ model, actions }: { model: FlightMenuModel; action
           <p class={ended ? undefined : 'wxa-note'}>
             {ended
               ? 'Intern One did not survive the lesson. Learning & Development has several more; restart and the instructions pick up from the first control.'
-              : 'Flight Training is a practice run: nothing is saved or charged. Restart puts Intern One back on the pad.'}
+              : `Flight Training is a practice run: nothing is saved or charged. Restart puts Intern One ${actions.trainingRestartPlace().replace(/^Back /, 'back ')}.`}
           </p>
           <Buttons items={items} />
           <FlightSettings />

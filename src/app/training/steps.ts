@@ -68,6 +68,30 @@ const PERIAPSIS_CEILING = 3_000;
 /** Falling faster than this (m/s) short of orbit, below space, means the attempt has failed. */
 const FALLING_SPEED = -30;
 
+// --- Lesson 2, "Coming home" -------------------------------------------------------------------
+// Proven headless from the 80 km orbit fixture: any periapsis from +50 km down to -300 km comes
+// down safely, so the deorbit cut is forgiving (at full throttle the burn to 30 km takes about a
+// second, and nobody cuts that quickly). The air brings Intern One below the parachute's 400 m/s
+// at roughly 4 km above the datum; opened then, or any time down to a few hundred metres above
+// the ground, it lands at a walking pace.
+
+/** The deorbit burn is done once the periapsis is below this (m above the datum). */
+export const DEORBIT_PERIAPSIS = 30_000;
+/** The nose is round once it is this close to retrograde (rad)... */
+const TURNED = 0.09;
+/** ...and turning slower than this (rad/s). */
+const TURNED_SPIN = 0.03;
+/**
+ * The parachute may be opened below this fraction of its safe speed. Flight Training also locks
+ * [Space] above it (`trainingControls`): a parachute opened too fast tears off, and the lesson
+ * cannot be finished without it.
+ */
+export const CHUTE_FRACTION = 0.95;
+/** Warp stops this high above the ground (m), so the player meets the parachute moment at 1x. */
+export const CHUTE_READY_HEIGHT = 12_000;
+/** Still no parachute this close to the ground (m): the instructor gets insistent. */
+const CHUTE_LATE_HEIGHT = 1_500;
+
 /** What the training looks at, gathered each frame by `trainingFacts`. */
 export interface TrainingFacts {
   ut: number;
@@ -108,7 +132,20 @@ export interface TrainingVessel {
   /** Top of the atmosphere (m). */
   spaceAltitude: number;
   warpIndex: number;
+  /** Height of the centre of mass above the terrain below (m). */
+  heightAboveGround: number;
+  /** How far the nose is from retrograde, as SAS measures it (rad, 0..pi); null when too slow to tell. */
+  retroError: number | null;
+  /** 'stowed': the next [Space] opens a parachute; 'open': one is out; 'none': no parachute to open. */
+  chute: 'stowed' | 'open' | 'none';
+  /** The next stage's parachutes tear above this air speed (m/s); Infinity when it has none. */
+  chuteSafeSpeed: number;
+  /** Seconds until the path enters the atmosphere (null: not heading in, or already in it). */
+  timeToAtmosphere: number | null;
 }
+
+/** What `trainingControls` needs to know about the vessel being flown. */
+export type ControlFacts = Pick<TrainingVessel, 'nose' | 'sasMode' | 'warpIndex' | 'airSpeed' | 'chuteSafeSpeed'>;
 
 export type StepKind = 'read' | 'do' | 'watch' | 'end';
 
@@ -303,7 +340,7 @@ export const TRAINING_STEPS: TrainingStep[] = [
     id: 'orbit',
     kind: 'end',
     title: 'Orbit achieved',
-    text: 'Intern One is in a stable orbit of Brindle. Press [M] to see it on the map. That concludes Flight Training: you are cleared for Career and Sandbox.',
+    text: 'Intern One is in a stable orbit of Brindle. Press [M] to see it on the map. That concludes the first lesson. When you are ready, Lesson 2 brings an Intern One home from orbit, parachute and all.',
   },
 ];
 
@@ -390,8 +427,206 @@ export const ADVISORIES: Advisory[] = [
   },
 ];
 
-/** The voice line keys: one per step and per advisory (clips in `public/voice/training/<key>.mp3`). */
-export const TRAINING_VOICE_KEYS: string[] = [...TRAINING_STEPS.map((s) => s.id), ...ADVISORIES.map((a) => a.id)];
+// --- Lesson 2: coming home ----------------------------------------------------------------------
+
+/** Every step of lesson 2, in flight order. It starts in the 80 km orbit fixture. */
+export const HOME_STEPS: TrainingStep[] = [
+  {
+    id: 'home-welcome',
+    kind: 'read',
+    title: 'Lesson 2: coming home',
+    text: 'An Intern One upper stage is in an 80 km orbit of Brindle. To come home we slow down: a short burn backwards lowers the periapsis into the atmosphere, the air does most of the braking, and the parachute does the rest.',
+    highlight: ['apsides'],
+  },
+  {
+    id: 'retrograde',
+    kind: 'do',
+    title: 'Point retrograde',
+    text: 'Press [T] until SAS reads Retrograde. The nose turns round to face back along your path.',
+    highlight: ['instruments'],
+    done: (v) => v.sasMode === 'retrograde' || deorbited(v),
+    readout: (v) => `SAS: ${v.sasMode}`,
+  },
+  {
+    id: 'turn',
+    kind: 'watch',
+    title: 'Turning round',
+    text: 'Hands off while it turns. On the attitude dial the nose swings round to the retrograde marker.',
+    highlight: ['instruments'],
+    done: (v) => (v.retroError !== null && v.retroError < TURNED && Math.abs(v.spin) < TURNED_SPIN) || deorbited(v),
+    readout: (v) => `Nose: ${v.retroError === null ? '—' : `${deg(v.retroError)}°`} from retrograde`,
+  },
+  {
+    id: 'deorbit',
+    kind: 'do',
+    title: 'The deorbit burn',
+    text: `Press [Z] for full throttle. The periapsis drops very quickly, so keep a finger on [X]: cut the engine as soon as it reads below ${DEORBIT_PERIAPSIS / 1000} km.`,
+    highlight: ['apsides'],
+    done: (v) => v.throttle >= 0.5 || deorbited(v),
+    readout: (v) => `Periapsis: ${km(v.periapsis)}`,
+  },
+  {
+    id: 'deorbit-cut',
+    kind: 'do',
+    title: `Cut below ${DEORBIT_PERIAPSIS / 1000} km`,
+    text: `Press [X] as soon as the periapsis reads below ${DEORBIT_PERIAPSIS / 1000} km. A little lower does no harm.`,
+    highlight: ['apsides'],
+    done: (v) => v.throttle < 0.05 && deorbited(v),
+    readout: (v) => `Periapsis: ${v.periapsis < -100_000 ? 'underground' : km(v.periapsis)} → below ${DEORBIT_PERIAPSIS / 1000} km`,
+  },
+  {
+    id: 'fall',
+    kind: 'watch',
+    title: 'On the way down',
+    text: 'Engine off. The periapsis is inside the atmosphere, so Brindle will catch us: there is nothing more to burn. Press [.] to speed up time; warp slows by itself at the top of the air.',
+    done: (v) => v.altitude < v.spaceAltitude,
+    readout: (v) => `Atmosphere in ${v.timeToAtmosphere === null ? '—' : clock(v.timeToAtmosphere)}`,
+  },
+  {
+    id: 'entry',
+    kind: 'watch',
+    title: 'Re-entry',
+    text: 'Into the air. Now the atmosphere does the braking: watch the surface speed fall. Up to 4× warp works in the air ([.]). [Space] stays locked until the parachute is safe to open, and the warp stops before then.',
+    highlight: ['telemetry'],
+    done: (v) => v.heightAboveGround < CHUTE_READY_HEIGHT || v.chute !== 'stowed',
+    readout: (v) => `Altitude: ${km(v.altitude)} · surface speed: ${Math.round(v.airSpeed)} m/s`,
+  },
+  {
+    id: 'chute-wait',
+    kind: 'watch',
+    title: 'Stand by',
+    text: 'The parachute tears off if it opens too fast, so wait for the word, with a finger on [Space].',
+    stopWarp: true,
+    done: (v) => v.airSpeed < v.chuteSafeSpeed * CHUTE_FRACTION || v.chute !== 'stowed',
+    readout: (v) => `Surface speed: ${Math.round(v.airSpeed)} m/s → below ${chuteLimit(v)} m/s`,
+  },
+  {
+    id: 'chute',
+    kind: 'do',
+    title: 'Parachute',
+    text: 'Press [Space] now to open the parachute.',
+    urgent: true,
+    stopWarp: true,
+    highlight: ['staging'],
+    done: (v) => v.chute === 'open' || v.situation === 'landed',
+    readout: (v) => `Surface speed: ${Math.round(v.airSpeed)} m/s · ${km(v.heightAboveGround)} above the ground`,
+  },
+  {
+    id: 'touchdown',
+    kind: 'watch',
+    title: 'Under canopy',
+    text: 'The parachute is open. Hands off: it brings Intern One down at a walking pace. Warp up to 4× with [.] if you like.',
+    done: (v) => v.situation === 'landed',
+    readout: (v) => `${km(v.heightAboveGround)} above the ground · ${Math.abs(Math.round(v.verticalSpeed))} m/s down`,
+  },
+  {
+    id: 'home',
+    kind: 'end',
+    title: 'Welcome home',
+    text: 'Intern One is down in one piece. That concludes Flight Training: up, round and back again. You are cleared for Career and Sandbox.',
+  },
+];
+
+/** The periapsis is low enough to come home. */
+function deorbited(v: TrainingVessel): boolean {
+  return v.periapsis < DEORBIT_PERIAPSIS;
+}
+
+/** The speed (m/s) under which the card says the parachute may open. */
+const chuteLimit = (v: TrainingVessel) => (Number.isFinite(v.chuteSafeSpeed) ? String(Math.floor(v.chuteSafeSpeed * CHUTE_FRACTION)) : '—');
+
+const homeIndex = (id: string) => HOME_STEPS.findIndex((s) => s.id === id);
+const homeBetween = (step: string, from: string, to: string) => homeIndex(step) >= homeIndex(from) && homeIndex(step) <= homeIndex(to);
+
+/** Lesson 2's corrections, most important first. An id shared with lesson 1 shares its clip (and its words). */
+export const HOME_ADVISORIES: Advisory[] = [
+  {
+    id: 'lost',
+    text: 'The vehicle has been lost. Restart the training and we will go again.',
+    when: (_step, v) => v === null,
+  },
+  {
+    id: 'chute-gone',
+    text: 'The parachute is gone, and Intern One cannot land without it. Restart the lesson and we will go again.',
+    when: (step, v) => !!v && v.chute === 'none' && v.situation !== 'landed',
+  },
+  {
+    id: 'wait-turn',
+    text: 'Not yet: the nose has not come round. Press [X] to cut the engine, and wait for it.',
+    urgent: true,
+    when: (step, v) => !!v && homeBetween(step, 'retrograde', 'turn') && v.throttle > 0.05,
+  },
+  {
+    id: 'need-retrograde',
+    text: 'Press [T] until SAS reads Retrograde: the burn has to point backwards.',
+    when: (step, v) => !!v && homeBetween(step, 'turn', 'deorbit-cut') && v.sasMode !== 'retrograde' && !deorbited(v),
+  },
+  {
+    id: 'cut-now',
+    text: 'Cut the engine now: [X].',
+    urgent: true,
+    when: (step, v) => !!v && homeBetween(step, 'deorbit', 'fall') && v.throttle > 0.05 && deorbited(v),
+  },
+  {
+    id: 'lower',
+    text: `The periapsis is still too high: we would only skim the air and stay up. Press [Z] again, briefly, and cut below ${DEORBIT_PERIAPSIS / 1000} km.`,
+    when: (step, v) => !!v && step === 'deorbit-cut' && v.throttle < 0.05 && !deorbited(v),
+  },
+  {
+    id: 'chute-now',
+    text: 'Open the parachute now: [Space]!',
+    urgent: true,
+    when: (step, v) => !!v && step === 'chute' && v.chute === 'stowed' && v.heightAboveGround < CHUTE_LATE_HEIGHT,
+  },
+];
+
+// --- Lessons -------------------------------------------------------------------------------------
+
+export interface TrainingLesson {
+  /** 1-based. */
+  number: number;
+  title: string;
+  /** The test world it starts in (`app/fixtures`). */
+  fixture: 'pad' | 'orbit';
+  steps: TrainingStep[];
+  advisories: Advisory[];
+  /** Index of the first step after the reading: where Restart puts you. */
+  firstAction: number;
+  /** Reading steps also finish once this holds (the player is already flying). */
+  readingDone: (v: TrainingVessel) => boolean;
+  /** Where Restart puts the player, for the menus and the toast ("Back on the pad"). */
+  restartPlace: string;
+}
+
+export const LESSONS: TrainingLesson[] = [
+  {
+    number: 1,
+    title: 'To orbit',
+    fixture: 'pad',
+    steps: TRAINING_STEPS,
+    advisories: ADVISORIES,
+    firstAction: index('sas'),
+    readingDone: (v) => v.flown,
+    restartPlace: 'Back on the pad',
+  },
+  {
+    number: 2,
+    title: 'Coming home',
+    fixture: 'orbit',
+    steps: HOME_STEPS,
+    advisories: HOME_ADVISORIES,
+    firstAction: homeIndex('retrograde'),
+    // In orbit the vehicle has always "flown": the reading waits for Continue, unless the player
+    // has already started burning.
+    readingDone: (v) => v.throttle > 0.05 || deorbited(v),
+    restartPlace: 'Back in orbit',
+  },
+];
+
+export const lessonOf = (t: TrainingState): TrainingLesson => LESSONS[t.lesson - 1] ?? LESSONS[0];
+
+/** The voice line keys: one per step and per advisory of every lesson (clips in `public/voice/training/<key>.mp3`). */
+export const TRAINING_VOICE_KEYS: string[] = [...new Set(LESSONS.flatMap((l) => [...l.steps.map((s) => s.id), ...l.advisories.map((a) => a.id)]))];
 
 /** What the instructor should be saying: `seq` changes whenever a new line is due (or Repeat). */
 export interface TrainingCue {
@@ -401,7 +636,9 @@ export interface TrainingCue {
 }
 
 export interface TrainingState {
-  /** Index into TRAINING_STEPS. */
+  /** Which lesson (1-based, an index into LESSONS plus one). */
+  lesson: number;
+  /** Index into the lesson's steps. */
   step: number;
   /** The advisory showing, or null. */
   advisory: string | null;
@@ -413,22 +650,24 @@ export interface TrainingState {
   lastUt: number;
 }
 
-export const stepById = (id: string): TrainingStep | undefined => TRAINING_STEPS.find((s) => s.id === id);
-export const advisoryById = (id: string | null): Advisory | undefined => (id ? ADVISORIES.find((a) => a.id === id) : undefined);
-export const currentStep = (t: TrainingState): TrainingStep => TRAINING_STEPS[t.step];
+export const stepById = (id: string, lesson: TrainingLesson = LESSONS[0]): TrainingStep | undefined => lesson.steps.find((s) => s.id === id);
+export const advisoryById = (id: string | null, lesson: TrainingLesson = LESSONS[0]): Advisory | undefined => (id ? lesson.advisories.find((a) => a.id === id) : undefined);
+export const currentStep = (t: TrainingState): TrainingStep => lessonOf(t).steps[t.step];
+export const currentAdvisory = (t: TrainingState): Advisory | undefined => advisoryById(t.advisory, lessonOf(t));
 
-/** The first step after the reading: where a restart puts you. */
-export const FIRST_ACTION = index('sas');
+/** Lesson 1's first step after the reading: where its restart puts you. */
+export const FIRST_ACTION = LESSONS[0].firstAction;
 
-export function newTraining(): TrainingState {
-  return { step: 0, advisory: null, voiced: [], cue: { key: TRAINING_STEPS[0].id, seq: 1, urgent: false }, lastUt: -Infinity };
+export function newTraining(lesson = 1): TrainingState {
+  const l = LESSONS[lesson - 1] ?? LESSONS[0];
+  return { lesson: l.number, step: 0, advisory: null, voiced: [], cue: { key: l.steps[0].id, seq: 1, urgent: false }, lastUt: -Infinity };
 }
 
 function goTo(t: TrainingState, step: number): void {
   t.step = step;
   t.voiced = [];
   t.advisory = null;
-  const s = TRAINING_STEPS[step];
+  const s = lessonOf(t).steps[step];
   t.cue = { key: s.id, seq: t.cue.seq + 1, urgent: !!s.urgent };
 }
 
@@ -439,23 +678,24 @@ function goTo(t: TrainingState, step: number): void {
  */
 export function stepTraining(t: TrainingState, f: TrainingFacts): boolean {
   const before = `${t.step}|${t.advisory}`;
+  const lesson = lessonOf(t);
   const v = f.vessel;
-  if (f.ut < t.lastUt && v && !v.flown && t.step > FIRST_ACTION) goTo(t, FIRST_ACTION);
+  if (f.ut < t.lastUt && v && !v.flown && t.step > lesson.firstAction) goTo(t, lesson.firstAction);
   t.lastUt = f.ut;
 
-  // Skip every step the player has already got past (reading stops once the rocket has flown).
+  // Skip every step the player has already got past.
   if (v) {
     for (;;) {
       const s = currentStep(t);
       if (s.kind === 'end') break;
-      const finished = s.kind === 'read' ? v.flown : !!s.done?.(v);
+      const finished = s.kind === 'read' ? lesson.readingDone(v) : !!s.done?.(v);
       if (!finished) break;
       goTo(t, t.step + 1);
     }
   }
 
-  const step = currentStep(t).id;
-  const adv = step === 'orbit' ? undefined : ADVISORIES.find((a) => a.when(step, v));
+  const step = currentStep(t);
+  const adv = step.kind === 'end' ? undefined : lesson.advisories.find((a) => a.when(step.id, v));
   const id = adv?.id ?? null;
   if (id !== t.advisory) {
     t.advisory = id;
@@ -474,14 +714,14 @@ export function continueTraining(t: TrainingState): void {
 
 /** Say the current line again (the step's, or the advisory's while one is up). */
 export function repeatLine(t: TrainingState): void {
-  const adv = advisoryById(t.advisory);
+  const adv = currentAdvisory(t);
   const s = currentStep(t);
   t.cue = { key: adv?.id ?? s.id, seq: t.cue.seq + 1, urgent: false };
 }
 
-/** Back to the first action step (after "Restart training"). */
+/** Back to the lesson's first action step (after "Restart training"). */
 export function restartTraining(t: TrainingState): void {
-  goTo(t, FIRST_ACTION);
+  goTo(t, lessonOf(t).firstAction);
   t.lastUt = -Infinity;
 }
 
@@ -490,13 +730,16 @@ const LIMITED = new Set(['kick', 'settle', 'prograde']);
 
 /**
  * What Flight Training does to the player's controls, applied to every tick's input by the app
- * (and by the scripted student): time warp comes down to 1x on the steps that ask for it, and
- * during the lean [A] stops turning the nose past `LEAN_LIMIT`. `nose`: the nose angle from the
- * vertical (rad, positive east).
+ * (and by the scripted students):
+ * - time warp comes down to 1x on the steps that ask for it;
+ * - during the lean, [A] stops turning the nose past `LEAN_LIMIT`;
+ * - [Space] does nothing while it would open a parachute faster than `CHUTE_FRACTION` of its safe
+ *   speed: torn off, it would end the lesson.
  */
-export function trainingControls(step: TrainingStep, nose: number, sasMode: SasMode, warpIndex: number, input: ControlInput): ControlInput {
+export function trainingControls(step: TrainingStep, c: ControlFacts, input: ControlInput): ControlInput {
   let out = input;
-  if (step.stopWarp && warpIndex > 0) out = { ...out, warpStep: -1 };
-  if (LIMITED.has(step.id) && sasMode !== 'prograde' && out.rotate > 0 && nose >= LEAN_LIMIT) out = { ...out, rotate: 0 };
+  if (step.stopWarp && c.warpIndex > 0) out = { ...out, warpStep: -1 };
+  if (LIMITED.has(step.id) && c.sasMode !== 'prograde' && out.rotate > 0 && c.nose >= LEAN_LIMIT) out = { ...out, rotate: 0 };
+  if (out.stage && c.airSpeed >= c.chuteSafeSpeed * CHUTE_FRACTION) out = { ...out, stage: false };
   return out;
 }

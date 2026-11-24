@@ -5,7 +5,7 @@ import type { SceneName } from '../scene';
 import type { GameSession } from '../session';
 import { APP_CSS } from '../ui';
 import { HINT_AVOID, hintPlace, useHudBoxes, type Box } from '../hudBoxes';
-import type { HudTarget } from './steps';
+import { LESSONS, type HudTarget } from './steps';
 
 /**
  * The Flight Training card (the steps are in `steps.ts`): the current instruction, a live figure
@@ -47,7 +47,7 @@ const CSS = `
 .wxa-train button:hover { border-color: #8fd18f; }
 .wxa-train button.wxa-train-go { background: #8fd18f; color: #12161e; border-color: #8fd18f; }
 .wxa-train button.wxa-train-link { background: none; border: none; color: var(--wx-dim); text-decoration: underline; padding: 5px 0; }
-.wxa-train button.wxa-train-voice { font-size: 10.5px; color: var(--wx-dim); cursor: pointer; background: none; border: none; padding: 0; text-decoration: underline dotted; }
+.wxa-train button.wxa-train-voice { font-size: 10.5px; color: var(--wx-dim); cursor: pointer; background: none; border: none; padding: 0; text-decoration: underline dotted; white-space: nowrap; flex: none; }
 .wxa-train-ring {
   position: absolute; z-index: 2; pointer-events: none; border: 2px solid #8fd18f; border-radius: 6px;
   box-shadow: 0 0 0 3px rgba(143,209,143,0.18); animation: wxa-train-pulse 1.6s ease-in-out infinite;
@@ -118,11 +118,14 @@ export function TrainingCard({
   scene,
   onRestart,
   onLeave,
+  onNext,
 }: {
   session: GameSession;
   scene: SceneName | null;
   onRestart: () => void;
   onLeave: () => void;
+  /** Start the next lesson (offered at the end of one that has a next). */
+  onNext: (lesson: number) => void;
 }) {
   const view = session.trainingView.value;
   const floating = !!view && (scene === 'flight' || scene === 'map');
@@ -150,7 +153,7 @@ export function TrainingCard({
         <div class="wxa-train-body">
           <div class="wxa-train-head">
             <div class="wxa-kicker">
-              Flight Training · Step {view.number} of {view.total}
+              Flight Training · Lesson {view.lesson} · {view.number}/{view.total}
             </div>
             <button
               type="button"
@@ -184,7 +187,12 @@ export function TrainingCard({
             )}
             {end ? (
               <>
-                <button type="button" class="wxa-train-go" tabIndex={-1} onMouseDown={noFocus} onClick={onLeave} data-training-leave>
+                {view.nextLesson !== null && (
+                  <button type="button" class="wxa-train-go" tabIndex={-1} onMouseDown={noFocus} onClick={() => onNext(view.nextLesson!)} data-training-next>
+                    Lesson {view.nextLesson}: {LESSONS[view.nextLesson - 1].title.toLowerCase()}
+                  </button>
+                )}
+                <button type="button" class={view.nextLesson === null ? 'wxa-train-go' : undefined} tabIndex={-1} onMouseDown={noFocus} onClick={onLeave} data-training-leave>
                   Main menu
                 </button>
                 <button type="button" tabIndex={-1} onMouseDown={noFocus} onClick={() => session.putTrainingCardAway()} data-training-keep>

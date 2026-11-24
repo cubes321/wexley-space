@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { NEUTRAL_INPUT } from '../../core/types';
 import {
   ADVISORIES,
+  CHUTE_FRACTION,
+  CHUTE_READY_HEIGHT,
   continueTraining,
   currentStep,
   FIRST_ACTION,
   KICK_SPEED,
+  LESSONS,
   newTraining,
   repeatLine,
   restartTraining,
   stepTraining,
   TRAINING_STEPS,
   TRAINING_VOICE_KEYS,
+  trainingControls,
   type TrainingFacts,
   type TrainingVessel,
 } from './steps';
@@ -38,6 +43,11 @@ function pad(over: Partial<TrainingVessel> = {}, ut = 0): TrainingFacts {
       inOrbit: false,
       spaceAltitude: 64_000,
       warpIndex: 0,
+      heightAboveGround: 0,
+      retroError: Math.PI,
+      chute: 'none',
+      chuteSafeSpeed: Infinity,
+      timeToAtmosphere: null,
       ...over,
     },
   };
@@ -123,8 +133,137 @@ describe('Flight Training steps', () => {
     expect(t.advisory).toBe('lost');
   });
 
-  it('step and advisory ids are unique', () => {
-    expect(new Set(TRAINING_VOICE_KEYS).size).toBe(TRAINING_STEPS.length + ADVISORIES.length);
+  it('step and advisory ids are unique within a lesson; one shared between lessons says the same words', () => {
+    expect(new Set(TRAINING_STEPS.map((s) => s.id).concat(ADVISORIES.map((a) => a.id))).size).toBe(TRAINING_STEPS.length + ADVISORIES.length);
+    const words = new Map<string, string>();
+    for (const l of LESSONS) {
+      const ids = [...l.steps.map((s) => s.id), ...l.advisories.map((a) => a.id)];
+      expect(new Set(ids).size, `lesson ${l.number}`).toBe(ids.length);
+      for (const x of [...l.steps, ...l.advisories]) {
+        if (words.has(x.id)) expect(x.text, `"${x.id}" in lesson ${l.number}`).toBe(words.get(x.id));
+        words.set(x.id, x.text);
+      }
+    }
+    expect(TRAINING_VOICE_KEYS.length).toBe(words.size);
+  });
+});
+
+/** The lesson 2 upper stage in its 80 km orbit, SAS on prograde, engine off, parachute stowed. */
+function inOrbit(over: Partial<TrainingVessel> = {}, ut = 600): TrainingFacts {
+  return pad(
+    {
+      situation: 'rails',
+      flown: true,
+      altitude: 80_000,
+      heightAboveGround: 79_000,
+      airSpeed: 2_150,
+      apoapsis: 80_000,
+      periapsis: 80_000,
+      sasMode: 'prograde',
+      engineToStage: false,
+      inOrbit: true,
+      retroError: Math.PI,
+      chute: 'stowed',
+      chuteSafeSpeed: 400,
+      ...over,
+    },
+    ut,
+  );
+}
+
+describe('Flight Training lesson 2: coming home', () => {
+  const lesson2 = () => {
+    const t = newTraining(2);
+    stepTraining(t, inOrbit());
+    return t;
+  };
+
+  it('the reading waits for Continue even though the vehicle has flown; Restart comes back to Point retrograde', () => {
+    const t = lesson2();
+    for (let i = 1; i < 5; i++) stepTraining(t, inOrbit({}, 600 + i));
+    expect(currentStep(t).id).toBe('home-welcome');
+    continueTraining(t);
+    stepTraining(t, inOrbit({}, 606));
+    expect(currentStep(t).id).toBe('retrograde');
+    stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 2 }, 607));
+    expect(currentStep(t).id).toBe('turn');
+    restartTraining(t);
+    expect(currentStep(t).id).toBe('retrograde');
+    expect(t.cue.key).toBe('retrograde');
+  });
+
+  it('the turn finishes once the nose is round and still; throttling up early is caught', () => {
+    const t = lesson2();
+    continueTraining(t);
+    stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 1.5, spin: 0.2 }, 601));
+    expect(currentStep(t).id).toBe('turn');
+    stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 1.0, spin: 0.2, throttle: 1 }, 602));
+    expect(t.advisory).toBe('wait-turn');
+    expect(t.cue).toMatchObject({ key: 'wait-turn', urgent: true });
+    stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 0.05, spin: 0.2 }, 603));
+    expect(currentStep(t).id).toBe('turn');
+    stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 0.05, spin: 0.001 }, 604));
+    expect(currentStep(t).id).toBe('deorbit');
+  });
+
+  it('the deorbit burn: cut now once the periapsis is low enough, lower again if cut too soon', () => {
+    const t = lesson2();
+    continueTraining(t);
+    const round = { sasMode: 'retrograde' as const, retroError: 0.01 };
+    stepTraining(t, inOrbit({ ...round, throttle: 1, situation: 'flight' }, 601));
+    expect(currentStep(t).id).toBe('deorbit-cut');
+    stepTraining(t, inOrbit({ ...round, throttle: 0, periapsis: 50_000, situation: 'flight' }, 602));
+    expect(t.advisory).toBe('lower');
+    stepTraining(t, inOrbit({ ...round, throttle: 1, periapsis: 20_000, situation: 'flight' }, 603));
+    expect(t.advisory).toBe('cut-now');
+    stepTraining(t, inOrbit({ ...round, throttle: 0, periapsis: 20_000, situation: 'flight', timeToAtmosphere: 300 }, 604));
+    expect(currentStep(t).id).toBe('fall');
+    expect(t.advisory).toBeNull();
+  });
+
+  it('down through the air to the parachute and the ground', () => {
+    const t = lesson2();
+    const falling = (over: Partial<TrainingVessel>, ut: number) => stepTraining(t, inOrbit({ sasMode: 'retrograde', retroError: 0.01, periapsis: 20_000, situation: 'flight', inOrbit: false, ...over }, ut));
+    falling({ altitude: 60_000, heightAboveGround: 59_000, airSpeed: 2_150 }, 900);
+    expect(currentStep(t).id).toBe('entry');
+    falling({ altitude: 11_000, heightAboveGround: CHUTE_READY_HEIGHT - 1_000, airSpeed: 800 }, 1_200);
+    expect(currentStep(t).id).toBe('chute-wait');
+    expect(currentStep(t).stopWarp).toBe(true);
+    falling({ altitude: 4_000, heightAboveGround: 3_000, airSpeed: 400 * CHUTE_FRACTION - 1 }, 1_220);
+    expect(currentStep(t).id).toBe('chute');
+    expect(t.cue).toMatchObject({ key: 'chute', urgent: true });
+    falling({ altitude: 2_000, heightAboveGround: 1_000, airSpeed: 300 }, 1_230);
+    expect(t.advisory).toBe('chute-now');
+    falling({ altitude: 1_900, heightAboveGround: 900, airSpeed: 250, chute: 'open' }, 1_231);
+    expect(currentStep(t).id).toBe('touchdown');
+    falling({ altitude: 1_000, heightAboveGround: 0, airSpeed: 0, chute: 'open', situation: 'landed' }, 1_400);
+    expect(currentStep(t).id).toBe('home');
+    expect(currentStep(t).kind).toBe('end');
+  });
+
+  it('a parachute that is gone is reported; a lost vehicle too', () => {
+    const t = lesson2();
+    continueTraining(t);
+    stepTraining(t, inOrbit({ chute: 'none', situation: 'flight', periapsis: 20_000, sasMode: 'retrograde', retroError: 0 }, 601));
+    expect(t.advisory).toBe('chute-gone');
+    stepTraining(t, { ut: 602, vessel: null });
+    expect(t.advisory).toBe('lost');
+  });
+});
+
+describe('Flight Training controls', () => {
+  const step = LESSONS[1].steps[0];
+  const input = { ...NEUTRAL_INPUT, stage: true };
+  const facts = { nose: 0, sasMode: 'retrograde' as const, warpIndex: 0, chuteSafeSpeed: 400 };
+
+  it('[Space] cannot open a parachute faster than it can take', () => {
+    expect(trainingControls(step, { ...facts, airSpeed: 2_000 }, input).stage).toBe(false);
+    expect(trainingControls(step, { ...facts, airSpeed: 400 * CHUTE_FRACTION }, input).stage).toBe(false);
+    expect(trainingControls(step, { ...facts, airSpeed: 400 * CHUTE_FRACTION - 1 }, input).stage).toBe(true);
+  });
+
+  it('[Space] is untouched when the next stage has no parachute', () => {
+    expect(trainingControls(step, { ...facts, airSpeed: 2_000, chuteSafeSpeed: Infinity }, input).stage).toBe(true);
   });
 });
 
