@@ -98,6 +98,7 @@ function Telemetry({ model }: { model: HudModel }) {
       <div class="wx-sep" />
       <Row label="Apoapsis" value={formatDistance(d.apoapsis)} />
       <Row label="Periapsis" value={formatDistance(d.periapsis)} />
+      <Row label={d.next ? `${d.next.label} in` : 'Next event'} value={d.next ? formatDuration(d.next.timeTo) : '—'} strong={!!d.next && d.next.timeTo < 30} />
       <Row label="Mass" value={formatMass(d.mass)} />
       <div class="wx-sep" />
       <Row label="Dynamic pressure" value={d.inAir ? `${(d.dynamicPressure / 1000).toFixed(1)} kPa` : '—'} strong={d.dynamicPressure > 20_000} />

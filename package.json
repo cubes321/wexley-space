@@ -1,6 +1,6 @@
 {
   "name": "wexley-space",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Wexley Space Corporation - a 2D rocket-building space programme game",
   "scripts": {
     "test": "vitest run",

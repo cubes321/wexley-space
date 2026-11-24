@@ -41,6 +41,11 @@ CONTROLS
 
 FIRST FLIGHT
 
+  New to rocketry? Choose "Flight training" on the start screen. A training officer talks
+  you through your first trip to orbit, step by step, out loud. (Have the sound on.)
+  Nothing in training is saved, and it does not touch your programme.
+
+  Or on your own:
   1. Choose Career or Sandbox. In Career, sign the first contracts in Mission Control.
   2. Vehicle Assembly opens with a ready-made rocket, "Intern One". Press Launch.
   3. Z for full throttle, Space to light the engine.
