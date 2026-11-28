@@ -37,11 +37,18 @@ export {
   type ContractStatus,
 } from './contracts';
 export { MILESTONES } from './data/milestones';
+export { formatScience } from './memo';
+export { crewAboard, seatsNeeded, type CrewMember } from './crew';
+export { TECH_TREE, ownsTech, techForPart, type TechNode } from './tech';
 
 export class CareerDataError extends Error {}
 
-/** A brand-new career: starting funds, the first milestones on offer, nothing else. */
-export function newCareer(ut = 0, seed = 1): CareerState {
+/**
+ * A brand-new career: starting funds, the first milestones on offer, nothing else. `seed` drives
+ * everything drawn by chance (the founding crew, hires, generated contracts); the app passes a
+ * fresh one per programme. Without one it is the reference career (seed 1 and `FOUNDING_CREW`).
+ */
+export function newCareer(ut = 0, seed?: number): CareerState {
   const career: CareerState = {
     version: CAREER_VERSION,
     funds: 0,
@@ -50,9 +57,9 @@ export function newCareer(ut = 0, seed = 1): CareerState {
     contracts: contracts.newContractsState(),
     tech: tech.newTechState(),
     scienceData: science.newScienceState(),
-    crew: crew.newCrewState(),
+    crew: crew.newCrewState(seed),
     ledger: [],
-    counters: { ledgerSeq: 1, contractSeq: 1, allocations: 0, seed: seed >>> 0 },
+    counters: { ledgerSeq: 1, contractSeq: 1, allocations: 0, seed: (seed ?? 1) >>> 0 },
   };
   economy.transact(career, { ut, kind: 'allocation', funds: economy.STARTING_FUNDS, science: 0, text: 'Opening budget' });
   contracts.refreshOffers(career, ut);
@@ -71,6 +78,12 @@ export function readCareer(raw: unknown): CareerState {
   if (typeof r.version !== 'number') throw new CareerDataError('The career records have no version.');
   if (r.version > CAREER_VERSION) throw new CareerDataError(`The career records are version ${r.version}, from a newer edition (this one reads up to ${CAREER_VERSION}).`);
   if (!finite(r.funds) || !finite(r.science)) throw new CareerDataError('The career accounts are damaged (funds or science).');
+  // A Wave 4a career (before the tech tree and the named crew) flew with every part approved, and
+  // its crew slice holds an empty roster (the anonymous volunteers). Its tech slice is empty too,
+  // which cannot be told from a new career's, so the roster is the sign: it keeps every part.
+  // (A 4a career already re-saved by a later edition has its founders by now and cannot be told.)
+  const rawRoster = (r.crew as { roster?: unknown } | undefined)?.roster;
+  const wave4a = !Array.isArray(rawRoster) || rawRoster.length === 0;
   try {
     const c = r.counters as Partial<CareerState['counters']> | undefined;
     const ledger = Array.isArray(r.ledger) ? r.ledger.filter((e) => e && finite(e.seq) && finite(e.ut) && finite(e.funds) && typeof e.text === 'string') : [];
@@ -80,7 +93,7 @@ export function readCareer(raw: unknown): CareerState {
       science: Math.round(r.science),
       economy: economy.readEconomyState(r.economy),
       contracts: contracts.readContractsState(r.contracts),
-      tech: tech.readTechState(r.tech),
+      tech: wave4a ? tech.allTechState() : tech.readTechState(r.tech),
       scienceData: science.readScienceState(r.scienceData),
       crew: crew.readCrewState(r.crew),
       ledger: JSON.parse(JSON.stringify(ledger)),
@@ -110,6 +123,7 @@ const unlocked = (career: CareerState) => (defId: string) => tech.isPartUnlocked
 export function observe(career: CareerState, state: WorldState, events: readonly SimEvent[], system: StarSystem, catalogue: PartCatalogue): CareerNotice[] {
   const ctx: CareerContext = { system, catalogue };
   const notices = [...contracts.observeContracts(career, state, events, ctx), ...science.observeScience(career, state, events, ctx)];
+  crew.observeCrew(career, state, events, ctx);
   if (state.activeVesselId === null) notices.push(...economy.bridgeIfBroke(career, ctx, state.ut, unlocked(career), economy.recoverableValue(state, ctx)));
   return notices;
 }
@@ -158,6 +172,25 @@ export function recovered(career: CareerState, vessel: VesselState, ut: number, 
     ...science.recoverScience(career, vessel, ut, ctx),
     ...crew.crewRecovered(career, vessel, ut),
   ];
+}
+
+/**
+ * A vessel came apart at staging (the world's `vesselSplit` event). Call it for each such event in
+ * order, before handling any loss in the same batch, with the world state after the batch: a pod
+ * staged away takes its own crew, and data moves with the command part. Changes `career`.
+ */
+export function vesselSplit(career: CareerState, vesselId: VesselId, newVesselId: VesselId, state: WorldState, ctx: CareerContext): CareerNotice[] {
+  science.splitScience(career, vesselId, newVesselId, state, ctx);
+  return crew.splitCrew(career, vesselId, newVesselId, state, ctx);
+}
+
+/**
+ * A vessel is being scrapped where it stands on the home world (the pad prompt's "scrap", the
+ * launch site cleared for a new rocket, terminate from the tracking station): its crew walk back
+ * to their desks instead of being lost with it. Call it before `vesselLost`. Changes `career`.
+ */
+export function standDown(career: CareerState, vesselId: VesselId): CareerNotice[] {
+  return crew.standDownCrew(career, vesselId);
 }
 
 /** A vessel was destroyed or removed (it is already gone from the world). Changes `career`. */

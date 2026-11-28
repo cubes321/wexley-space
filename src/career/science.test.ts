@@ -11,12 +11,15 @@ import {
   loseScience,
   newScienceState,
   observeScience,
+  passedSituations,
   readScienceState,
   recoverScience,
   scienceSituation,
   spaceHighAltitude,
+  splitScience,
 } from './science';
 import type { CareerContext } from './types';
+import { elementsToState, orbitPeriod, stateToElements } from '../core/orbit';
 
 const ctx: CareerContext = { system: HALDEN_SYSTEM, catalogue: PART_CATALOGUE };
 const bodies = HALDEN_SYSTEM.bodies;
@@ -103,6 +106,79 @@ describe('science situations', () => {
   });
 });
 
+/** A vessel on rails on a Brindle orbit (periapsis and apoapsis altitudes, m), `t` seconds after periapsis. */
+function onRails(id: string, peAlt: number, apAlt: number, t: number, parts: string[]): VesselState {
+  const b = bodies.brindle;
+  const rp = b.radius + peAlt;
+  const ra = b.radius + apAlt;
+  const a = (rp + ra) / 2;
+  const el = stateToElements({ pos: { x: rp, y: 0 }, vel: { x: 0, y: Math.sqrt(b.mu * (2 / rp - 1 / a)) } }, b.mu, 0);
+  const sv = elementsToState(el, b.mu, t);
+  return { ...vessel(id, 'brindle', 0, parts), situation: 'rails', orbit: el, pos: sv.pos, vel: sv.vel };
+}
+
+describe('high warp', () => {
+  const b = bodies.brindle;
+  const hi = spaceHighAltitude(b);
+
+  const parts = ['probe-s', 'sci-thermometer'];
+
+  it('counts low space passed through in one frame: periapsis below the line, passed since the last look', () => {
+    const period = orbitPeriod(onRails('a', 100_000, 4 * hi, 0, parts).orbit!, b.mu);
+    // A quarter orbit after periapsis, looked at last just before periapsis: one big rails frame.
+    const out = onRails('a', 100_000, 4 * hi, period / 4, parts);
+    expect(scienceSituation(out, b, HOME)).toBe('spaceHigh');
+    expect(passedSituations(out, b, -60, period / 4)).toEqual(['spaceLow']);
+    const c = newCareer();
+    c.scienceData.lastUt = -60;
+    observeScience(c, world(period / 4, out), [], ctx);
+    expect(c.scienceData.log.map((r) => r.key)).toEqual(['thermometer:brindle:spaceHigh', 'thermometer:brindle:spaceLow']);
+    expect(c.scienceData.lastUt).toBe(period / 4);
+    // Coming back down through low space with the apoapsis passed in the frame: high space counts.
+    expect(passedSituations(onRails('a', 100_000, 4 * hi, period - 60, parts), b, period / 4, period - 60)).toEqual(['spaceHigh']);
+  });
+
+  it('does not count a band the vessel was never in during the frame', () => {
+    const period = orbitPeriod(onRails('a', 100_000, 4 * hi, 0, parts).orbit!, b.mu);
+    // Heading in through low space with a high apoapsis, but looked at a moment ago (a burn just
+    // raised the apoapsis on the descending half of a parking orbit, at 1x): nothing skipped.
+    const back = onRails('a', 100_000, 4 * hi, period - 60, parts);
+    expect(scienceSituation(back, b, HOME)).toBe('spaceLow');
+    expect(passedSituations(back, b, period - 60 - 1 / 60, period - 60)).toEqual([]);
+    // Heading out in high space a moment after a look: the periapsis was long ago.
+    expect(passedSituations(onRails('a', 100_000, 4 * hi, period / 4, parts), b, period / 4 - 1, period / 4)).toEqual([]);
+    // No earlier look (a new career, an old save): nothing to compare with.
+    expect(passedSituations(onRails('a', 100_000, 4 * hi, period / 4, parts), b, undefined, period / 4)).toEqual([]);
+    // A low circular orbit has nothing above the line, however long the frame.
+    expect(passedSituations(onRails('c', 100_000, 110_000, 500, ['probe-s']), b, 0, 10 * period)).toEqual([]);
+    expect(passedSituations(vessel('d', 'brindle', 2 * hi, ['probe-s']), b, 0, 1e6)).toEqual([]);
+  });
+
+  it('a vessel that entered the sphere in the frame came in through high space', () => {
+    const period = orbitPeriod(onRails('a', 100_000, 4 * hi, 0, parts).orbit!, b.mu);
+    const low = onRails('a', 100_000, 4 * hi, period - 60, parts);
+    expect(passedSituations(low, b, period - 61, period - 60, true)).toEqual(['spaceHigh']);
+    // The last look survives a save.
+    const c = newCareer();
+    c.scienceData.lastUt = 42;
+    expect(readScienceState(JSON.parse(JSON.stringify(c.scienceData))).lastUt).toBe(42);
+  });
+});
+
+describe('staging', () => {
+  it('data aboard moves with the command part, and stays put when both halves have one', () => {
+    const c = newCareer();
+    observeScience(c, world(1, vessel('a', 'brindle', 500, ['probe-s', 'sci-thermometer'])), [], ctx);
+    const stage = vessel('a', 'brindle', 600, ['tank-s-2000']);
+    const probe = vessel('n', 'brindle', 600, ['probe-s', 'sci-thermometer']);
+    splitScience(c, 'a', 'n', world(2, stage, probe), ctx);
+    expect(c.scienceData.log[0]).toMatchObject({ vesselId: 'n', vesselName: 'Vessel n', held: 4 });
+    // Both halves with a command part: it stays with the original.
+    splitScience(c, 'n', 'm', world(3, probe, vessel('m', 'brindle', 600, ['probe-s'])), ctx);
+    expect(c.scienceData.log[0].vesselId).toBe('n');
+  });
+});
+
 describe('readings', () => {
   it('pay in full once, a quarter on a repeat by another vessel, then nothing; never twice by one vessel', () => {
     const c = newCareer();
@@ -123,6 +199,9 @@ describe('readings', () => {
   it('needs a command part; a crewed pod files a crew report; the pressure gauge needs air', () => {
     const c = newCareer();
     expect(observeScience(c, world(1, vessel('debris', 'brindle', 500, ['tank-s-2000', 'sci-thermometer'])), [], ctx)).toEqual([]);
+    // An empty pod writes nothing; with somebody aboard it files a crew report.
+    expect(observeScience(c, world(1, vessel('pod', 'brindle', 500, ['pod-s'])), [], ctx)).toEqual([]);
+    Object.assign(c.crew.roster[0], { status: 'assigned', vesselId: 'pod' });
     observeScience(c, world(1, vessel('pod', 'brindle', 500, ['pod-s'])), [], ctx);
     expect(c.scienceData.log.map((r) => r.key)).toEqual(['crew-report:brindle:flyingLow']);
     expect(observeScience(c, world(2, vessel('p', 'pip', 5_000, ['probe-s', 'sci-barometer'])), [], ctx)).toEqual([]);
@@ -135,6 +214,7 @@ describe('readings', () => {
 
   it('are banked on recovery through the ledger, once', () => {
     const c = newCareer();
+    Object.assign(c.crew.roster[0], { status: 'assigned', vesselId: 'a' });
     const v = vessel('a', 'brindle', 20_000, ['pod-s', 'sci-thermometer']);
     observeScience(c, world(5, v), [], ctx); // flying high: crew 3, thermometer 6
     const landed = vessel('a', 'brindle', 'landed', ['pod-s', 'sci-thermometer']);

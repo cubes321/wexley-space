@@ -1,7 +1,7 @@
 import type { Signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import type { Blueprint } from '../core/types';
-import { formatFunds } from '../career';
+import { formatFunds, formatScience } from '../career';
 import { CrewPicker } from '../career/scenes/staff/CrewPicker';
 import { PART_CATALOGUE } from '../data/parts';
 import { HALDEN_SYSTEM } from '../data/system';
@@ -170,6 +170,8 @@ export const TOAST_CSS = `
 .wxa-toast-amt { font: 700 12.5px/1 ui-monospace, Consolas, monospace; white-space: nowrap; }
 .wxa-toast-amt.wxa-plus { color: #8fd18f; }
 .wxa-toast-amt.wxa-minus { color: #ff8f7a; }
+.wxa-toast-amt.wxa-sci { color: #8fc4ff; }
+.wxa-toast-amts { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 @keyframes wxa-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 `;
 
@@ -179,10 +181,16 @@ function ToastItem({ toast, onDone }: { toast: Toast; onDone: () => void }) {
     return () => clearTimeout(t);
   }, [toast.id]);
   const f = toast.funds;
+  const sci = toast.science;
   return (
     <div class="wxa-toastc" data-kind={toast.kind} role="status" title="Dismiss" onClick={onDone}>
       <span>{toast.text}</span>
-      {f !== undefined && f !== 0 && <span class={`wxa-toast-amt ${f > 0 ? 'wxa-plus' : 'wxa-minus'}`}>{formatFunds(f, true)}</span>}
+      {(!!f || !!sci) && (
+        <span class="wxa-toast-amts">
+          {!!f && <span class={`wxa-toast-amt ${f > 0 ? 'wxa-plus' : 'wxa-minus'}`}>{formatFunds(f, true)}</span>}
+          {!!sci && <span class={`wxa-toast-amt ${sci > 0 ? 'wxa-sci' : 'wxa-minus'}`} data-science>{formatScience(sci, true)}</span>}
+        </span>
+      )}
     </div>
   );
 }

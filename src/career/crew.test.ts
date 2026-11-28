@@ -14,6 +14,7 @@ import {
   crewRecovered,
   crewSummary,
   describeFirst,
+  foundersFor,
   furthestBody,
   HIRE_BASE,
   HIRE_STEP,
@@ -25,10 +26,11 @@ import {
   observeCrew,
   readCrewState,
   seatsNeeded,
+  splitCrew,
   standDownCrew,
 } from './crew';
-import { FOUNDING_CREW } from './data/crewNames';
-import { copyCareer, newCareer, readCareer } from './index';
+import { FOUNDING_CREW, FOUNDING_POOL } from './data/crewNames';
+import { copyCareer, newCareer, readCareer, vesselSplit } from './index';
 import { acceptContract } from './contracts';
 import type { CareerContext, CareerState } from './types';
 
@@ -67,6 +69,20 @@ describe('the roster', () => {
     expect(c.crew.roster.every((m) => m.status === 'available' && m.record.flights === 0)).toBe(true);
     expect(new Set(c.crew.roster.map((m) => m.id)).size).toBe(c.crew.roster.length);
     expect(crewSummary(c)).toBe('4 flight crew on the roster, 4 available.');
+  });
+
+  it('founders are drawn from the pool by the seed; without one they are the reference four', () => {
+    expect(foundersFor()).toEqual(FOUNDING_CREW);
+    const names = (seed: number) => newCareer(0, seed).crew.roster.map((m) => m.name);
+    expect(names(11)).toEqual(names(11));
+    const casts = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((s) => names(s).join('|')));
+    expect(casts.size).toBeGreaterThan(3);
+    for (const s of [1, 2, 3]) {
+      expect(new Set(names(s)).size).toBe(4);
+      expect(names(s).every((n) => FOUNDING_POOL.some((p) => p.name === n))).toBe(true);
+    }
+    // The draw does not move the seed hires and contracts come from.
+    expect(newCareer(0, 9).counters.seed).toBe(9);
   });
 
   it('is deterministic: the same seed hires the same people, a different seed different ones', () => {
@@ -283,5 +299,57 @@ describe('furthest body', () => {
     expect(furthestBody(['morrow', 'halden', 'pip'], HALDEN_SYSTEM)).toBe('halden');
     expect(furthestBody(['halden', 'ochre', 'veil'], HALDEN_SYSTEM)).toBe('ochre'); // 7 Gm out vs 4.2 Gm in
     expect(furthestBody(['ochre', 'bombast'], HALDEN_SYSTEM)).toBe('bombast');
+  });
+});
+
+describe('staging pods apart', () => {
+  const world = (...vessels: VesselState[]): WorldState => ({ ut: 10, vessels, activeVesselId: vessels[0]?.id ?? null, warpIndex: 0, nextVesselSeq: 9 });
+  /** Two one-seat pods stacked (p0 on top, a decoupler p1, a second pod p2 below), split at the decoupler. */
+  function twoPods() {
+    const c = newCareer();
+    const whole = vessel('v1', ['pod-s', 'decoupler-s', 'pod-s']);
+    assignCrew(c, whole, 0, ctx);
+    const [a, b] = crewAboard(c, 'v1');
+    expect([a.seatPartId, b.seatPartId]).toEqual(['p0', 'p2']);
+    const top = { ...whole, parts: whole.parts.slice(0, 1) };
+    const bottom = { ...vessel('v9', ['decoupler-s', 'pod-s']), name: 'Vessel v1 (lower)' };
+    bottom.parts = whole.parts.slice(1);
+    return { c, a, b, top, bottom };
+  }
+
+  it('the pod staged away takes its own crew, and a trail of what the flight reached', () => {
+    const { c, a, b, top, bottom } = twoPods();
+    c.crew.trails = [{ vesselId: 'v1', feats: [{ kind: 'space', body: 'brindle' }] }];
+    const n = splitCrew(c, 'v1', 'v9', world(top, bottom), ctx);
+    expect(n[0].text).toMatch(/separated aboard Vessel v1 \(lower\)/);
+    expect([a.vesselId, b.vesselId]).toEqual(['v1', 'v9']);
+    expect(b.vesselName).toBe('Vessel v1 (lower)');
+    expect(c.crew.trails!.find((t) => t.vesselId === 'v9')!.feats).toEqual([{ kind: 'space', body: 'brindle' }]);
+    // Recovering the lower pod brings its crew home; the upper one is still flying.
+    crewRecovered(c, bottom, 20);
+    expect(b.status).toBe('available');
+    expect(a.status).toBe('assigned');
+  });
+
+  it("a pod staged away and destroyed in the same frame loses its own crew, not the other pod's", () => {
+    const { c, a, b, top } = twoPods();
+    vesselSplit(c, 'v1', 'v9', world(top), ctx); // v9 is already gone
+    crewLost(c, 'v9', 11);
+    expect(b.status).toBe('lost');
+    expect(a.status).toBe('assigned');
+  });
+
+  it('crew seated before seats were kept move only when the original keeps no seat', () => {
+    const { c, a, b, top, bottom } = twoPods();
+    delete a.seatPartId;
+    delete b.seatPartId;
+    expect(splitCrew(c, 'v1', 'v9', world(top, bottom), ctx)).toEqual([]); // both have pods: nobody moves
+    const probeTop = { ...top, parts: [{ ...top.parts[0], defId: 'probe-s' }] };
+    splitCrew(c, 'v1', 'v9', world(probeTop, bottom), ctx);
+    expect([a.vesselId, b.vesselId]).toEqual(['v9', 'v9']);
+    // The seat survives a save.
+    const c2 = newCareer();
+    assignCrew(c2, vessel('v1'), 0, ctx);
+    expect(readCareer(JSON.parse(JSON.stringify(c2))).crew.roster[0].seatPartId).toBe('p0');
   });
 });

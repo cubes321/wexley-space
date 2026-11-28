@@ -1,5 +1,5 @@
-import type { StarSystem, VesselState, WorldState } from '../core/types';
-import { altitudeAt, surfaceVelocityAt } from '../core/bodies/surface';
+import type { BodyDef, StarSystem, Vec2, VesselState, WorldState } from '../core/types';
+import { altitudeAt, bodyRotationAngle, surfaceAngleAt, surfaceVelocityAt } from '../core/bodies/surface';
 import { periapsisRadius, stateToElements } from '../core/orbit';
 import { railsFloorAltitude, railsFloorRadius } from '../core/flight/rails';
 
@@ -25,6 +25,17 @@ export interface FlightRecord {
   flightNumber?: number;
   /** Career mode: the first ledger entry of this flight (the launch charge), for the memo's money lines. */
   ledgerFrom?: number;
+  /**
+   * Where the vessel was when last seen: the body, the body-fixed angle below it and its altitude
+   * above the datum. The flight view uses it to show the scene of a crash that happened while
+   * another view was up (it opens with no vessel to follow). Absent in older saves.
+   */
+  last?: { body: string; surfaceAngle: number; altitude: number };
+  /**
+   * Picked up again from the tracking station after other flights: its memo counts only the
+   * ledger entries about its own vessel.
+   */
+  resumed?: boolean;
 }
 
 export function newRecord(v: VesselState, flightNumber?: number): FlightRecord {
@@ -40,6 +51,19 @@ export function newRecord(v: VesselState, flightNumber?: number): FlightRecord {
   };
 }
 
+/**
+ * Where the recorded vessel was last seen, in the frame of that body at time `ut` (the body turns
+ * underneath, so the angle is body-fixed); null if the record has no position.
+ */
+export function lastSeenAt(rec: FlightRecord | null, system: StarSystem, ut: number): { body: BodyDef; pos: Vec2 } | null {
+  const last = rec?.last;
+  const body = last ? system.bodies[last.body] : undefined;
+  if (!last || !body || !Number.isFinite(last.surfaceAngle) || !Number.isFinite(last.altitude)) return null;
+  const a = last.surfaceAngle + bodyRotationAngle(body, ut);
+  const r = body.radius + last.altitude;
+  return { body, pos: { x: r * Math.cos(a), y: r * Math.sin(a) } };
+}
+
 /** Fold the current state of the recorded vessel into the record. */
 export function observeRecord(rec: FlightRecord, state: WorldState, system: StarSystem): void {
   const v = state.vessels.find((x) => x.id === rec.vesselId);
@@ -47,6 +71,7 @@ export function observeRecord(rec: FlightRecord, state: WorldState, system: Star
   const body = system.bodies[v.parentBodyId];
   if (rec.bodies[rec.bodies.length - 1] !== body.id) rec.bodies.push(body.id);
   const alt = altitudeAt(body, v.pos);
+  rec.last = { body: body.id, surfaceAngle: surfaceAngleAt(body, v.pos, state.ut), altitude: alt };
   if (v.situation === 'landed') return;
   rec.maxAltitude = Math.max(rec.maxAltitude, alt);
   const ground = surfaceVelocityAt(body, v.pos);

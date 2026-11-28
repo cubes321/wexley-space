@@ -2,7 +2,7 @@ import type { BodyId, Blueprint, PartCatalogue, SimEvent, StarSystem, VesselId, 
 import { altitudeAt } from '../core/bodies/surface';
 import { makeRng } from '../core/math/rng';
 import { onStableOrbit, spaceAltitude, type ContractCondition } from './contracts';
-import { FIRST_NAMES, FOUNDING_CREW, JOB_TITLES, PERSONNEL_NOTES, SURNAMES } from './data/crewNames';
+import { FIRST_NAMES, FOUNDING_CREW, FOUNDING_POOL, JOB_TITLES, PERSONNEL_NOTES, SURNAMES, type PersonnelEntry } from './data/crewNames';
 import { CREW_SEATS, DEFAULT_COMMAND_SEATS } from './data/crewSeats';
 import { formatFunds, transact } from './economy';
 import type { CareerContext, CareerNotice, CareerResult, CareerState } from './types';
@@ -10,8 +10,9 @@ import type { CareerContext, CareerNotice, CareerResult, CareerState } from './t
 /**
  * Crew (S15, Wave 4b): the named Wexley employees who fly the pods.
  *
- * - **Roster.** Every career starts with the founding crew (`FOUNDING_CREW`, four people, the same
- *   in every career). Hires are drawn deterministically from `counters.seed`, which they advance.
+ * - **Roster.** Every career starts with four founders drawn from `FOUNDING_POOL` by the career's
+ *   seed (`FOUNDING_CREW` without one). Hires are drawn deterministically from `counters.seed`,
+ *   which they advance.
  *   Nobody is ever removed: the lost stay on the roster with status 'lost' (the memorial wall).
  * - **Seats.** `CREW_SEATS` (career data) says how many crew each command part needs; a pod flies
  *   only with every seat filled, probes fly unmanned. `crewForLaunch` refuses a rocket whose pods
@@ -64,6 +65,11 @@ export interface CrewMember {
   vesselId?: VesselId;
   /** That vessel's name when they boarded (for the Staff scene and the memorial). */
   vesselName?: string;
+  /**
+   * The command part (`PartState.id`) they sit in, so that a pod staged away takes its own crew
+   * with it (`splitCrew`). Absent for crew seated before this was kept.
+   */
+  seatPartId?: string;
   /** Game time they joined (0 for the founders). */
   hiredUt: number;
   record: ServiceRecord;
@@ -89,13 +95,25 @@ export interface CrewState {
 
 const emptyRecord = (): ServiceRecord => ({ flights: 0, flightTime: 0, visited: [], firsts: [] });
 
-function founders(): CrewMember[] {
-  return FOUNDING_CREW.map((p, i) => ({ id: `crew-${i + 1}`, name: p.name, title: p.title, note: p.note, status: 'available', hiredUt: 0, record: emptyRecord() }));
+/** The founding cohort for a seed: `FOUNDING_CREW.length` people from the pool, in pool order. */
+export function foundersFor(seed?: number): PersonnelEntry[] {
+  if (seed === undefined) return FOUNDING_CREW;
+  // Its own generator (the seed mixed), so the draw neither moves `counters.seed` nor echoes the first hire.
+  const rng = makeRng((seed ^ 0x5f0d1e5) >>> 0);
+  return FOUNDING_POOL.map((p, i) => ({ p, i, k: rng() }))
+    .sort((a, b) => a.k - b.k)
+    .slice(0, FOUNDING_CREW.length)
+    .sort((a, b) => a.i - b.i)
+    .map((x) => x.p);
 }
 
-/** A new career's crew: the founding four. */
-export function newCrewState(): CrewState {
-  return { roster: founders(), nextId: FOUNDING_CREW.length + 1 };
+function founders(seed?: number): CrewMember[] {
+  return foundersFor(seed).map((p, i) => ({ id: `crew-${i + 1}`, name: p.name, title: p.title, note: p.note, status: 'available', hiredUt: 0, record: emptyRecord() }));
+}
+
+/** A new career's crew: the founding four (drawn by `seed`; `FOUNDING_CREW` without one). */
+export function newCrewState(seed?: number): CrewState {
+  return { roster: founders(seed), nextId: FOUNDING_CREW.length + 1 };
 }
 
 const isStr = (x: unknown): x is string => typeof x === 'string';
@@ -148,6 +166,7 @@ export function readCrewState(raw: unknown): CrewState {
     if (status === 'assigned') {
       member.vesselId = m.vesselId;
       if (isStr(m.vesselName)) member.vesselName = m.vesselName;
+      if (isStr(m.seatPartId)) member.seatPartId = m.seatPartId;
     }
     roster.push(member);
   }
@@ -307,11 +326,14 @@ export function assignCrew(career: CareerState, vessel: VesselState, ut: number,
   delete career.crew.chosen;
   if (need === 0) return [];
   career.crew.home = ctx.system.launchSite.bodyId;
-  for (const m of crew) {
+  // Seat them pod by pod, in part order, so each pod's crew is known if the pods are staged apart.
+  const seats = vessel.parts.flatMap((p) => Array.from({ length: seatsOf(p.defId, ctx.catalogue) }, () => p.id));
+  crew.forEach((m, i) => {
     m.status = 'assigned';
     m.vesselId = vessel.id;
     m.vesselName = vessel.name;
-  }
+    m.seatPartId = seats[i];
+  });
   career.crew.trails = [...(career.crew.trails ?? []).filter((t) => t.vesselId !== vessel.id), { vesselId: vessel.id, feats: [] }];
   if (crew.length === 0) return [{ kind: 'crew', text: `${vessel.name} has gone up with an empty seat. HR would like a word.`, vesselId: vessel.id }];
   return [{ kind: 'crew', text: `Aboard ${vessel.name}: ${names(crew)}.`, vesselId: vessel.id }];
@@ -348,6 +370,36 @@ export function observeCrew(career: CareerState, state: WorldState, events: read
     if (altitudeAt(body, v.pos) >= spaceAltitude(body)) addFeat(t.feats, { kind: 'space', body: body.id });
     if (onStableOrbit(v, body, state.ut)) addFeat(t.feats, { kind: 'orbit', body: body.id });
   }
+}
+
+/**
+ * A vessel came apart at staging (`vesselSplit`): crew whose pod went with the new vessel move to
+ * it, and it gets its own trail (what the flight had reached so far). Call it in event order,
+ * before any loss reported in the same batch, with the state after the batch: the new vessel may
+ * already be gone (destroyed in the same batch), so a seat no longer in the original vessel counts
+ * as having gone with the split. Crew seated before seats were kept move only when the original
+ * vessel keeps no seats and the new one has some. Changes `career`.
+ */
+export function splitCrew(career: CareerState, vesselId: VesselId, newVesselId: VesselId, state: WorldState, ctx: CareerContext): CareerNotice[] {
+  const crew = crewAboard(career, vesselId);
+  if (crew.length === 0) return [];
+  const orig = state.vessels.find((v) => v.id === vesselId);
+  const split = state.vessels.find((v) => v.id === newVesselId);
+  const has = (v: VesselState | undefined, partId: string) => !!v && v.parts.some((p) => p.id === partId);
+  const went = (m: CrewMember): boolean => {
+    if (m.seatPartId) return split ? has(split, m.seatPartId) : !!orig && !has(orig, m.seatPartId);
+    return !!split && seatsNeeded(split.parts, ctx.catalogue) > 0 && (!orig || seatsNeeded(orig.parts, ctx.catalogue) === 0);
+  };
+  const moving = crew.filter(went);
+  if (moving.length === 0) return [];
+  const name = split?.name ?? moving[0].vesselName ?? 'the separated pod';
+  for (const m of moving) {
+    m.vesselId = newVesselId;
+    m.vesselName = name;
+  }
+  const trail = career.crew.trails?.find((t) => t.vesselId === vesselId);
+  career.crew.trails = [...(career.crew.trails ?? []).filter((t) => t.vesselId !== newVesselId), { vesselId: newVesselId, feats: trail ? [...trail.feats] : [] }];
+  return [{ kind: 'crew', text: `${names(moving)} ${moving.length === 1 ? 'has' : 'have'} separated aboard ${name}.`, vesselId: newVesselId }];
 }
 
 const condFeat = (c: ContractCondition): CrewFeat | null =>
@@ -424,6 +476,7 @@ export function crewRecovered(career: CareerState, vessel: VesselState, ut: numb
     m.status = 'available';
     delete m.vesselId;
     delete m.vesselName;
+    delete m.seatPartId;
   }
   const notices: CareerNotice[] = [
     { kind: 'crew', text: flew ? `${names(crew)} ${crew.length === 1 ? 'is' : 'are'} back on the ground and on the roster.` : `${names(crew)} ${crew.length === 1 ? 'has' : 'have'} been stood down from the pad.`, vesselId: vessel.id },
@@ -451,6 +504,7 @@ export function crewLost(career: CareerState, vesselId: VesselId, ut: number): C
     m.record.lost = { ut, vesselName };
     delete m.vesselId;
     delete m.vesselName;
+    delete m.seatPartId;
   }
   const who = crew.map((m) => `${m.name} (${m.title})`);
   const list = who.length <= 1 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}`;
@@ -474,6 +528,7 @@ export function standDownCrew(career: CareerState, vesselId: VesselId): CareerNo
     m.status = 'available';
     delete m.vesselId;
     delete m.vesselName;
+    delete m.seatPartId;
   }
   return crew.length ? [{ kind: 'crew', text: `${names(crew)} ${crew.length === 1 ? 'has' : 'have'} been stood down and sent back to their desks.`, vesselId }] : [];
 }

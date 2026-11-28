@@ -23,6 +23,58 @@ Not yet verified by anyone: hand-flown keyboard play; a landing on Pip flown in 
 - **Decided: re-entry heat damage is wanted eventually, not now.** When scheduled it needs a
   per-part temperature limit, a heat-shield part, and a warning on the HUD before parts fail.
 
+## Backlog cleanup (2026-11-28)
+
+Branch `backlog-cleanup`: 847 tests pass. Browser checks were synthetic (driven from the console
+on a spare dev-server port with empty storage, cleared afterwards): a vessel removed while the map
+was up, then the flight view, shows the sky and ground where it was last seen; time runs at 1x in
+Mission Control, and warp set at the hub is reset on entering; the Research tree fits at 1280 px
+(at 1024 it scrolls 28 px); injected toasts show their science amounts. Not observed: the
+Mission Control countdowns redrawing (unit-tested only), or any of it hand-played.
+
+What was done, and the choices made (all open to change):
+
+- **Science in the memo and toasts.** The post-flight memo has a "Science filed" line (readings and
+  contract science credited to that vessel); toasts show a science amount beside the money.
+  Contract rewards now record the vessel that met the last condition.
+- **Career seams.** `index.observe` follows crew trails; `index` exports `standDown`,
+  `vesselSplit`, `seatsNeeded`, `crewAboard`, `TECH_TREE`, `ownsTech`, `techForPart`,
+  `formatScience`. `crewHooks.ts` is gone. `programmeOps.ts` keeps only read-only questions; the
+  session uses `World.releaseActiveVessel / renameVessel / removeVessel`.
+- **Wave 4a careers** (an empty crew roster in the save, or none) are read with every tech node
+  approved: they flew with every part. The same rule also gives the whole tree to any career
+  save whose crew slice is missing or damaged beyond reading.
+- **Crew report** needs crew aboard by the roster, not just a pod part.
+- **High warp** no longer skips a science band: science keeps the time of its last look
+  (`scienceData.lastUt`), and a vessel on rails is credited with the other band when an apsis on
+  that side of the line was passed between the two looks (or the whole orbit was), or when it
+  entered the sphere of influence in that frame (it came in through high space). A burn that
+  merely puts an apsis across the line credits nothing.
+- **Staging.** Crew remember their seat (`seatPartId`); a pod staged away takes its own crew and
+  a copy of the flight's trail, handled in event order so a pod lost in the same frame loses only
+  its own crew. Data aboard moves with the command part; with command parts on both halves it
+  stays with the original vessel.
+- **Early board.** Brindle orbit, station-keeping and drill contracts come in low and high
+  variants with their own keys, so before Pip there are eight kinds of work for five places. The
+  no-duplicate rule and the cap are unchanged; a contract saved with an old key blocks both
+  variants.
+- **Career scenes keep time running** (Mission Control, Research, Staff), as the hub does, and
+  redraw twice a second while it moves. They have no warp readout, so they run at 1x: warp set
+  at the hub is reset on entering (`Scene.timeWarp: false`, `session.resetWarp`) and the warp
+  keys are held back there.
+- **Resumed flights.** Leaving a flight for the hub with the vessel safe, or launching another
+  rocket while it is still in the world, shelves its record (saved with the programme); flying it
+  again from the tracking station, or recovering it from there, picks the record back up (its
+  number and highlights), and its memo counts only ledger entries about that vessel. A debug
+  world clears the shelf.
+- **Founders differ by career.** Four founders are drawn by the career's seed from a pool of ten
+  (`FOUNDING_POOL`); the app seeds each new programme from the clock, which also varies hires and
+  generated contracts. `newCareer()` without a seed is still the reference career.
+- **Research tree** scales down to fit its panel (to 70%), and the detail column narrows below
+  1,200 px: the whole tree fits from about 1,050 px wide.
+- **Map crash.** The flight record keeps where its vessel was last seen (body, surface angle,
+  altitude); the flight view opened after a loss looks there instead of at a black sky.
+
 ## State after Wave 4b (career mode complete, first balance pass)
 
 `main`: 778 tests pass. Verified in the browser at the merge (frames driven from the console,
@@ -54,25 +106,17 @@ landing and return. That needs a human (or a much longer scripted run).
 ### Open items
 
 Career
-- The post-flight memo has no science line; toasts show money amounts but not science amounts.
-- Career seams to tidy: `index.ts` should call `observeCrew` and export the crew and tech
-  helpers, so the app can drop `src/career/scenes/staff/crewHooks.ts`.
-- Careers started before Wave 4b lose access to non-starter parts (their empty tech slice
-  cannot be told from a new one).
-- The crew report keys on the pod part, not on crew actually aboard.
-- High rails warp can skip a science situation band between frames.
-- Science and crew belong to the vessel id that keeps the original id at staging; a separated
-  second pod carries nobody in the records.
-- The early generated board has only five distinct slots until Pip is visited.
-- The research tree needs horizontal scroll below about 1,350 px width.
-- Career scenes (Mission Control, Research, Staff) do not step the world; time stands still.
-- A flight resumed from the tracking station has no launch record for its memo.
-- The founding four crew are the same in every career (hires vary).
+- The Milestone 3 gate (a career from first launch to a Pip landing and return) still needs a
+  human playthrough.
+- Whole-sphere-of-influence transits inside one rails frame are still not seen by science (a
+  flyby at 1,000,000x passing a moon between two frames logs nothing there). Bands inside one
+  sphere are covered (see below).
+- A Wave 4a career that has already been re-saved by a 4b edition cannot be told from a new one
+  (it now holds the founding crew), so it keeps only the parts it has bought.
+- Portraits are still drawn from the crew id, so `crew-1` has the same face in every career even
+  though the founders' names now differ.
 
 Game
-- `src/app/programmeOps.ts` still has its own rename / remove / release; switch it to the
-  `World` methods.
-- A crash seen from the map still opens the flight scene to a black sky.
 - Audio has still not been reviewed for how it sounds.
 - Re-entry heat damage: wanted eventually (per-part limit, heat shield part, HUD warning).
 - The player has hand-played only briefly; controls feel is lightly tested.

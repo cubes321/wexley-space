@@ -538,7 +538,9 @@ function complete(career: CareerState, c: ContractEntry, ut: number, notices: Ca
   c.status = 'completed';
   c.closedUt = ut;
   const science = c.def.science ?? 0;
-  transact(career, { ut, kind: 'reward', funds: c.def.reward, science, text: `Completed: ${c.def.title}` });
+  // The vessel that met the last condition, so the post-flight memo can count the reward.
+  const by = [...c.progress].reverse().find((p) => p.done && p.vesselId)?.vesselId;
+  transact(career, { ut, kind: 'reward', funds: c.def.reward, science, text: `Completed: ${c.def.title}`, ...(by ? { vesselId: by } : {}) });
   notices.push({
     kind: 'contract',
     text: `Contract complete: ${c.def.title}.${science ? ` ${science} science.` : ''}`,

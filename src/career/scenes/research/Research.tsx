@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { GameContext } from '../../../app/scene';
 import type { PartDef } from '../../../core/types';
 import { PartIcon } from '../../../ui/builder/PartIcon';
@@ -20,6 +20,7 @@ export const RESEARCH_CSS = `
 .wxr-tabs .wxa-btn { padding: 6px 12px; font-size: 12.5px; }
 .wxr-tabs .wxa-btn[aria-pressed='true'] { border-color: var(--wx-orange); background: rgba(242,140,40,0.16); }
 .wxr-main { grid-template-columns: minmax(0, 1fr) 340px; }
+@media (max-width: 1200px) { .wxr-main { grid-template-columns: minmax(0, 1fr) 280px; } }
 @media (max-width: 900px) { .wxr-main { grid-template-columns: 1fr; } }
 .wxr-tree-wrap { overflow: auto; flex: 1; min-height: 0; padding: 14px; }
 .wxr-tree { position: relative; margin: 0 auto; }
@@ -120,6 +121,37 @@ const ROW_H = 72;
 const NODE_W = 148;
 const NODE_H = 54;
 
+/** The tree shrinks to fit its panel down to this scale; below that the panel scrolls. */
+export const MIN_TREE_SCALE = 0.7;
+/** The tree wrapper's padding on each side (px), as in `.wxr-tree-wrap`. */
+const TREE_PAD = 14;
+
+/** Scale that fits a tree `width` px wide into `available` px (never enlarged, never below the floor). */
+export function treeScale(available: number, width: number): number {
+  if (!(available > 0) || !(width > 0)) return 1;
+  return Math.max(MIN_TREE_SCALE, Math.min(1, available / width));
+}
+
+/** Follow an element's inner width (px) as the window or layout changes. */
+function useInnerWidth<T extends HTMLElement>(): [{ current: T | null }, number] {
+  const ref = useRef<T>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setW(el.clientWidth - 2 * TREE_PAD);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
 const nodeX = (id: string) => TECH_LAYOUT[id].col * COL_W;
 const nodeY = (id: string) => TECH_LAYOUT[id].row * ROW_H;
 
@@ -139,6 +171,8 @@ function TreeView({ ctx, career, cctx, tab, setTab }: { ctx: GameContext; career
   const rows = Math.max(...Object.values(TECH_LAYOUT).map((p) => p.row)) + 1;
   const width = (cols - 1) * COL_W + NODE_W;
   const height = (rows - 1) * ROW_H + NODE_H;
+  const [wrapRef, available] = useInnerWidth<HTMLDivElement>();
+  const scale = treeScale(available, width);
 
   const buy = () => {
     const r = ctx.session.careerAction((c, ut) => buyTech(c, node.id, ut), `Research approved: ${node.name}`);
@@ -153,8 +187,8 @@ function TreeView({ ctx, career, cctx, tab, setTab }: { ctx: GameContext; career
           <Legend />
           <Tabs tab={tab} setTab={setTab} />
         </div>
-        <div class="wxr-tree-wrap">
-          <div class="wxr-tree" style={{ width: `${width}px`, height: `${height}px` }}>
+        <div class="wxr-tree-wrap" ref={wrapRef}>
+          <div class="wxr-tree" data-scale={scale.toFixed(2)} style={{ width: `${width}px`, height: `${height}px`, zoom: scale }}>
             <svg width={width} height={height} aria-hidden="true">
               {TECH_TREE.flatMap((n) =>
                 n.requires.map((r) => {

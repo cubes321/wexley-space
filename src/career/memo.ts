@@ -23,6 +23,25 @@ export function moneyLines(entries: LedgerEntry[]): string[] {
   return lines;
 }
 
+/** Science points as a toast or memo figure: "+12 science", "-40 science". */
+export function formatScience(points: number, sign = false): string {
+  const n = Math.round(points);
+  return `${sign && n > 0 ? '+' : n < 0 ? '-' : ''}${Math.abs(n).toLocaleString('en-GB')} science`;
+}
+
+/**
+ * The science line for the post-flight memo, from the ledger entries about the flight's vessel:
+ * readings transmitted or banked, and science paid by contracts it completed. Spending on
+ * research is never about a vessel, so it does not appear. Empty when nothing was filed.
+ */
+export function scienceLines(entries: LedgerEntry[]): string[] {
+  const readings = entries.filter((e) => e.kind === 'science' && e.science > 0).reduce((s, e) => s + e.science, 0);
+  const contracts = entries.filter((e) => e.kind === 'reward' && e.science > 0).reduce((s, e) => s + e.science, 0);
+  if (readings + contracts <= 0) return [];
+  const parts = [readings > 0 && `readings ${formatScience(readings)}`, contracts > 0 && `contracts ${formatScience(contracts)}`].filter(Boolean);
+  return [`Science filed: ${parts.join(', ')}. Research & Development has acknowledged receipt.`];
+}
+
 /** Lines on the career for the hub's standing report. */
 export function careerReportLines(career: CareerState): string[] {
   const done = career.contracts.list.filter((c) => c.status === 'completed').length;
