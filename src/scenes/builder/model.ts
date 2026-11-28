@@ -50,6 +50,11 @@ export interface SnapTarget {
   attach: Attachment;
   /** Where the assembly root's centre lands. */
   pos: Vec2;
+  /**
+   * Insertion into a joint already in use: the part now on that node (`childId`) is re-attached
+   * onto the assembly's root, at the root's node `rootNode`, and everything beyond it moves out.
+   */
+  insert?: { childId: string; rootNode: string };
 }
 
 export interface Snap extends SnapTarget {
@@ -275,6 +280,42 @@ export function stackTargets(design: Design, catalogue: PartCatalogue, asm: Asse
   return out;
 }
 
+/**
+ * Every insertion on offer: between a stacked part and its parent, when the assembly's root has
+ * one free node that mates with the parent's and another that the displaced part can join.
+ */
+export function insertTargets(design: Design, catalogue: PartCatalogue, asm: Assembly): SnapTarget[] {
+  const rootDef = getPartDef(catalogue, asm.parts[0].defId);
+  const rootUsed = usedNodes(asm.parts, asm.parts[0].id);
+  const freeRootNodes = rootDef.attachNodes.filter((n) => !rootUsed.has(n.id));
+  if (freeRootNodes.length < 2) return [];
+  const out: SnapTarget[] = [];
+  for (const child of design.parts) {
+    const ca = child.attach;
+    if (child.parentId === null || ca?.kind !== 'stack') continue;
+    const parent = design.parts.find((p) => p.id === child.parentId);
+    if (!parent) continue;
+    const pdef = getPartDef(catalogue, parent.defId);
+    const pn = pdef.attachNodes.find((n) => n.id === ca.parentNode);
+    const cn = getPartDef(catalogue, child.defId).attachNodes.find((n) => n.id === ca.childNode);
+    if (!pn || !cn) continue;
+    for (const up of freeRootNodes) {
+      if (!nodesMate(pn, up)) continue;
+      for (const down of freeRootNodes) {
+        if (down.id === up.id || !nodesMate(down, cn)) continue;
+        const attach: Attachment = { kind: 'stack', parentNode: pn.id, childNode: up.id };
+        out.push({
+          parentId: parent.id,
+          attach,
+          pos: attachedPosition(pdef, parent.pos, rootDef, attach),
+          insert: { childId: child.id, rootNode: down.id },
+        });
+      }
+    }
+  }
+  return out;
+}
+
 /** A stack placement refused only because the two nodes are different sizes. */
 export interface SizeMismatch {
   parentId: string;
@@ -390,6 +431,15 @@ export function radialTarget(
 export function mirrorTarget(design: Design, catalogue: PartCatalogue, asm: Assembly, t: SnapTarget): SnapTarget | null {
   const partner = mirrorOf(design.parts, t.parentId);
   const rootDef = getPartDef(catalogue, asm.parts[0].defId);
+  if (t.insert) {
+    // The same joint on the mirror partner's stack, if it has one.
+    const childPartner = mirrorOf(design.parts, t.insert.childId);
+    if (!partner || !childPartner) return null;
+    const parent = design.parts.find((p) => p.id === partner)!;
+    const attach = { ...t.attach };
+    const pos = attachedPosition(getPartDef(catalogue, parent.defId), parent.pos, rootDef, attach);
+    return { parentId: partner, attach, pos, insert: { ...t.insert, childId: childPartner } };
+  }
   if (t.attach.kind === 'stack') {
     if (!partner) return null;
     const parent = design.parts.find((p) => p.id === partner)!;
@@ -408,6 +458,7 @@ export function mirrorTarget(design: Design, catalogue: PartCatalogue, asm: Asse
 
 /** Would placing the assembly here collide with the rocket (or with its own mirror copy)? */
 function fits(design: Design, catalogue: PartCatalogue, asm: Assembly, snap: Snap): boolean {
+  if (snap.insert) return insertionFits(design, catalogue, asm, snap);
   const existing = design.parts.map((p) => boxOf(getPartDef(catalogue, p.defId), p.pos));
   const placed = assemblyBoxes(orientFor(asm, snap.attach), catalogue, snap.pos);
   if (snap.mirror) {
@@ -425,9 +476,28 @@ function fits(design: Design, catalogue: PartCatalogue, asm: Assembly, snap: Sna
   return true;
 }
 
+/**
+ * An insertion moves the parts below it, so check the rocket as it would be afterwards: nothing
+ * that moved (or was added) may overlap anything that stayed put.
+ */
+function insertionFits(design: Design, catalogue: PartCatalogue, asm: Assembly, snap: Snap): boolean {
+  const before = new Set(design.parts.map((p) => p.id));
+  const after = attachAssembly(design, catalogue, asm, snap).parts;
+  const moved = new Set<string>();
+  for (const p of after) {
+    if (before.has(p.id)) continue;
+    for (const id of subtreeIds(after, p.id)) moved.add(id);
+  }
+  const box = (p: BlueprintPart) => boxOf(getPartDef(catalogue, p.defId), p.pos);
+  const still = after.filter((p) => !moved.has(p.id)).map(box);
+  return after.filter((p) => moved.has(p.id)).every((p) => !still.some((b) => overlaps(b, box(p))));
+}
+
 function withMirror(design: Design, catalogue: PartCatalogue, asm: Assembly, t: SnapTarget, symmetry: boolean): Snap | null {
   if (!symmetry) return { ...t, mirror: null };
   const m = mirrorTarget(design, catalogue, asm, t);
+  // An insertion into one of a mirrored pair of stacks goes into both, or neither.
+  if (t.insert && !m && mirrorOf(design.parts, t.insert.childId)) return null;
   return { ...t, mirror: m };
 }
 
@@ -445,7 +515,7 @@ export function findSnap(
   symmetry: boolean,
 ): Snap | null {
   if (design.parts.length === 0) return null;
-  const candidates: SnapTarget[] = [...stackTargets(design, catalogue, asm)];
+  const candidates: SnapTarget[] = [...stackTargets(design, catalogue, asm), ...insertTargets(design, catalogue, asm)];
   const rootDef = getPartDef(catalogue, asm.parts[0].defId);
   if (rootDef.radialAttachable) {
     for (const parent of design.parts) {
@@ -538,18 +608,31 @@ export function placeRoot(design: Design, catalogue: PartCatalogue, asm: Assembl
   return settle({ ...d, rootId: newIds[0] }, catalogue, asm.fresh ? newIds : []);
 }
 
-/** Attach the assembly (and its mirror copy, if the snap has one). */
+/** Attach the assembly (and its mirror copy, if the snap has one), inserting it if the snap says so. */
 export function attachAssembly(design: Design, catalogue: PartCatalogue, asm: Assembly, snap: Snap): Design {
   const first = graft(design, orientFor(asm, snap.attach), snap.parentId, snap.attach);
-  let d = first.design;
+  let d = reattach(first.design, first.newIds[0], snap.insert);
   const added = [...first.newIds];
   if (snap.mirror) {
     const copy = orientFor(mirrorAssembly(asm), snap.mirror.attach);
     const second = graft(d, copy, snap.mirror.parentId, snap.mirror.attach);
-    d = second.design;
+    d = reattach(second.design, second.newIds[0], snap.mirror.insert);
     added.push(...second.newIds);
   }
   return settle(d, catalogue, asm.fresh ? added : []);
+}
+
+/** For an insertion: hang the displaced part (and so everything under it) below the new root. */
+function reattach(design: Design, newRootId: string, insert: SnapTarget['insert']): Design {
+  if (!insert) return design;
+  return {
+    ...design,
+    parts: design.parts.map((p) =>
+      p.id === insert.childId && p.attach?.kind === 'stack'
+        ? { ...p, parentId: newRootId, attach: { kind: 'stack', parentNode: insert.rootNode, childNode: p.attach.childNode } }
+        : p,
+    ),
+  };
 }
 
 /**

@@ -304,6 +304,89 @@ describe('radial boosters', () => {
   });
 });
 
+describe('inserting into the middle of a stack', () => {
+  const H = (defId: string) => CAT[defId].size.h;
+  const at = (d: Design, id: string) => d.parts.find((p) => p.id === id)!;
+  const ofDef = (d: Design, defId: string) => d.parts.filter((p) => p.defId === defId);
+
+  it('a tank dropped on a joint in use slots in, and everything below moves down by its height', () => {
+    const d = buildInternOne();
+    const lowerTop = ofDef(d, 'tank-s-2000').sort((a, b) => b.pos.y - a.pos.y)[1]; // first tank under the decoupler
+    const decoupler = ofDef(d, 'decoupler-s')[0];
+    const engineL = ofDef(d, 'engine-s-liquid').sort((a, b) => a.pos.y - b.pos.y)[0];
+    const fins = ofDef(d, 'fin-s');
+    // Aimed where the lower stage's first tank sits now: between it and the decoupler.
+    const asm = newAssembly('tank-s-2000', CAT);
+    const snap = findSnap(d, CAT, asm, lowerTop.pos, SNAP, true)!;
+    expect(snap.insert).toEqual({ childId: lowerTop.id, rootNode: expect.any(String) });
+    expect(snap.parentId).toBe(decoupler.id);
+    expect(snap.mirror).toBeNull(); // the centre stack has no partner
+    const after = attachAssembly(d, CAT, asm, snap);
+
+    // Nothing lost: every old part is still there, plus the new tank.
+    expect(after.parts).toHaveLength(d.parts.length + 1);
+    for (const p of d.parts) expect(at(after, p.id).defId).toBe(p.defId);
+    const added = after.parts.find((p) => !d.parts.some((q) => q.id === p.id))!;
+    expect(added).toMatchObject({ defId: 'tank-s-2000', parentId: decoupler.id });
+    expect(added.pos.y).toBeCloseTo(lowerTop.pos.y, 9);
+    expect(at(after, lowerTop.id).parentId).toBe(added.id);
+    // Parts above stay put; the displaced part and everything under it (fins too) move down.
+    expect(at(after, decoupler.id).pos).toEqual(decoupler.pos);
+    for (const p of [lowerTop, engineL, ...fins]) {
+      expect(at(after, p.id).pos.x).toBeCloseTo(p.pos.x, 9);
+      expect(at(after, p.id).pos.y).toBeCloseTo(p.pos.y - H('tank-s-2000'), 9);
+    }
+    // Still a rocket that stages the same way, with one more tank of fuel in the lower stage.
+    expect(toBlueprint(after)).not.toBeNull();
+    const before = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    const report = designReport(toBlueprint(after), CAT, HALDEN_SYSTEM);
+    expect(report.rows).toHaveLength(before.rows.length);
+    expect(report.totalDeltaVVac).toBeGreaterThan(before.totalDeltaVVac);
+    expect(report.errors).toEqual([]);
+  });
+
+  it('a decoupler can be slotted between a tank and its engine', () => {
+    const d = buildInternOne();
+    const tankU = ofDef(d, 'tank-s-2000').sort((a, b) => b.pos.y - a.pos.y)[0];
+    const engineU = d.parts.find((p) => p.parentId === tankU.id && p.defId === 'engine-s-liquid')!;
+    const asm = newAssembly('decoupler-s', CAT);
+    const snap = findSnap(d, CAT, asm, { x: 0, y: tankU.pos.y - H('tank-s-2000') / 2 - H('decoupler-s') / 2 }, SNAP, false)!;
+    expect(snap.insert?.childId).toBe(engineU.id);
+    const after = attachAssembly(d, CAT, asm, snap);
+    expect(after.parts).toHaveLength(d.parts.length + 1);
+    expect(at(after, engineU.id).pos.y).toBeCloseTo(engineU.pos.y - H('decoupler-s'), 9);
+  });
+
+  it('a free node nearby still wins over an insertion farther away', () => {
+    // Building by hand aims each part at the bottom node: unchanged by insertion targets.
+    expectEquivalent(toBlueprint(buildInternOne())!, STARTER_ROCKET);
+  });
+
+  it('with symmetry, an insertion into one of a mirrored pair of stacks goes into both', () => {
+    let d = emptyDesign('Spin-off');
+    d = drop(d, 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -3.3 });
+    d = drop(d, 'decoupler-radial', { x: -0.75, y: -1.55 }, true);
+    d = drop(d, 'booster-s-solid', { x: -1.4, y: -1.55 }, true);
+    const boosterTop = -1.55 + H('booster-s-solid') / 2;
+    d = drop(d, 'nose-s', { x: -1.4, y: boosterTop + H('nose-s') / 2 }, true);
+    const noses = ofDef(d, 'nose-s');
+    expect(noses).toHaveLength(2);
+    // A tank between the left booster and its nose cone: the right booster gets one too.
+    const asm = newAssembly('tank-s-2000', CAT);
+    const snap = findSnap(d, CAT, asm, noses[0].pos, SNAP, true);
+    expect(snap?.insert).toBeDefined();
+    expect(snap?.mirror?.insert).toBeDefined();
+    const after = attachAssembly(d, CAT, asm, snap!);
+    expect(ofDef(after, 'tank-s-2000')).toHaveLength(3);
+    for (const n of noses) expect(at(after, n.id).pos.y).toBeCloseTo(n.pos.y + H('tank-s-2000'), 9);
+    // Without symmetry it goes into one stack only.
+    const one = findSnap(d, CAT, asm, noses[0].pos, SNAP, false)!;
+    expect(ofDef(attachAssembly(d, CAT, asm, one), 'tank-s-2000')).toHaveLength(2);
+  });
+});
+
 describe('staging editor', () => {
   it('keeps manual changes when more parts are added', () => {
     let d = buildInternOne();

@@ -313,9 +313,10 @@ export function createWorkspace(app: Application, layer: Container, store: Build
         .fill({ color: g.ok ? COLOURS.ok : COLOURS.bad, alpha: 0.18 })
         .stroke({ width: 2.5 / cam.ppm, color: g.ok ? COLOURS.ok : COLOURS.bad, alpha: 0.95 });
     }
-    if (g?.mismatch) {
+    if (g?.mismatch || g?.snap?.insert) {
       const m = g.mismatch;
-      hint.text = `Wrong size: this part is ${m.partSize}, the node is ${m.nodeSize}. Fit an adapter.`;
+      hint.text = m ? `Wrong size: this part is ${m.partSize}, the node is ${m.nodeSize}. Fit an adapter.` : 'Slots in between: the parts beyond it move out to make room.';
+      hint.style.fill = m ? 0xff8a80 : COLOURS.ok;
       // Centred above the pointer, kept in the gap between the two panels.
       const vw = view().width;
       const left = Math.min(PANEL_INSETS.left, vw * 0.3) + 8;
