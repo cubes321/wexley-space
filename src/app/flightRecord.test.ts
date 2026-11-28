@@ -5,7 +5,8 @@ import { PART_CATALOGUE } from '../data/parts';
 import { STARTER_ROCKET } from '../data/starterRocket';
 import { HALDEN_SYSTEM } from '../data/system';
 import { loadFixture } from './fixtures';
-import { flightMemo, newRecord, observeRecord } from './flightRecord';
+import { flightMemo, lastSeenAt, newRecord, observeRecord } from './flightRecord';
+import { bodyRotationAngle } from '../core/bodies/surface';
 
 describe('flight record', () => {
   it('tracks peak altitude and speed on the way up, and not on the pad', () => {
@@ -23,6 +24,24 @@ describe('flight record', () => {
     expect(rec.topSpeed).toBeGreaterThan(50);
     expect(rec.reachedSpace).toBe(false);
     expect(rec.reachedOrbit).toBe(false);
+  });
+
+  it('remembers where the vessel was last seen, turning with the body (the flight view after a crash seen from the map)', () => {
+    const w = createWorld(HALDEN_SYSTEM, PART_CATALOGUE);
+    w.spawnOnPad(STARTER_ROCKET);
+    const v = w.state.vessels[0];
+    const rec = newRecord(v);
+    expect(lastSeenAt(rec, HALDEN_SYSTEM, 0)).toBeNull();
+    observeRecord(rec, w.state, HALDEN_SYSTEM);
+    const now = lastSeenAt(rec, HALDEN_SYSTEM, w.state.ut)!;
+    expect(now.body.id).toBe(v.parentBodyId);
+    expect(Math.hypot(now.pos.x - v.pos.x, now.pos.y - v.pos.y)).toBeLessThan(1);
+    // An hour later the vessel is gone, but the place has turned with the ground.
+    const later = lastSeenAt(rec, HALDEN_SYSTEM, w.state.ut + 3600)!;
+    const turn = bodyRotationAngle(now.body, w.state.ut + 3600) - bodyRotationAngle(now.body, w.state.ut);
+    const angle = (p: { x: number; y: number }) => Math.atan2(p.y, p.x);
+    expect(Math.abs(Math.sin(angle(later.pos) - angle(now.pos) - turn))).toBeLessThan(1e-9);
+    expect(lastSeenAt({ ...rec, last: undefined }, HALDEN_SYSTEM, 0)).toBeNull();
   });
 
   it('notices an orbit', () => {

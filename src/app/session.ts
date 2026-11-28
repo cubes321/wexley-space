@@ -1,11 +1,10 @@
 import { signal } from '@preact/signals';
 import type { Blueprint, PartDef, SaveGame, SimEvent, VesselId, World } from '../core/types';
-import { canRecover, clearLaunchSite, emptyWorldState, recoverVessel } from '../core/world';
+import { canRecover, clearLaunchSite, emptyWorldState, recoverVessel, VESSEL_NAME_MAX } from '../core/world';
 import * as career from '../career';
 import type { CareerNotice, CareerResult, CareerState, ProgrammeMode } from '../career';
-import { careerReportLines, moneyLines } from '../career/memo';
+import { careerReportLines, moneyLines, scienceLines } from '../career/memo';
 import type { CareerPort } from '../career/port';
-import { crewHooks } from '../career/scenes/staff/crewHooks';
 import { tutorialFacts } from '../career/tutorial/facts';
 import { dismissHint, hintById, newTutorialState, readTutorialState, setTutorialOff, stepTutorial, type Hint, type TutorialState } from '../career/tutorial/hints';
 import {
@@ -25,14 +24,7 @@ import { flightMemo, newRecord, observeRecord, type FlightRecord, type Memo } fr
 import { loadFixture } from './fixtures';
 import { trainingFacts } from './training/facts';
 import * as training from './training/steps';
-import {
-  assessDeparture,
-  padOccupants,
-  releaseActiveVessel,
-  renameVessel,
-  terminateVessel,
-  type Departure,
-} from './programmeOps';
+import { assessDeparture, padOccupants, type Departure } from './programmeOps';
 import { browserStore, MANUAL_SLOTS, SaveStore, slotName, type KeyValueStore, type SlotId, type SlotInfo } from './saves';
 import { observeStats, programmeMemo, programmeSummaryLine } from './stats';
 
@@ -50,8 +42,8 @@ export { STORAGE_KEYS, memoryStore, browserStore, type KeyValueStore } from './s
  * - **The fleet**: fly, rename, recover and terminate any vessel from the tracking station.
  *
  * It changes the world only by replacing `world.state` with a loaded snapshot, through core
- * functions (spawnOnPad, switchVessel, recoverVessel, clearLaunchSite) or through the helpers
- * in `programmeOps.ts`.
+ * functions and `World` methods (spawnOnPad, switchVessel, releaseActiveVessel, renameVessel,
+ * removeVessel, recoverVessel, clearLaunchSite).
  *
  * Revert rules: "Revert to launch" restores the world exactly as it was when the current rocket
  * was put on the pad: every other vessel and the clock go back too. The snapshots belong to one
@@ -79,6 +71,12 @@ export interface SessionData {
   record: FlightRecord | null;
   /** Career mode: the onboarding memos' progress (S15). Kept out of the revert snapshots. */
   tutorial?: TutorialState | null;
+  /**
+   * Records of flights left for the hub with the vessel still in the world, so that flying it
+   * again from the tracking station picks the flight up where it was (its number, highlights and
+   * money). Absent in older saves.
+   */
+  shelved?: FlightRecord[];
 }
 
 export type Result = { ok: true; message: string } | { ok: false; message: string };
@@ -100,6 +98,8 @@ export class GameSession {
   private preLaunch: RevertPoint | null = null;
   /** Highlights of the current flight. */
   record: FlightRecord | null = null;
+  /** Records of flights left unattended, by vessel (see `SessionData.shelved`). */
+  private shelved: FlightRecord[] = [];
   /** Memo shown over whatever scene is up (post-flight summary). null = none. */
   readonly memo = signal<Memo | null>(null);
   /** Bumped whenever the programme, the fleet or the saves change (UI refresh). */
@@ -249,7 +249,9 @@ export class GameSession {
     this.endTraining();
     this.world.state = emptyWorldState();
     this.programme = newProgrammeMeta(name, this.home, mode);
-    this.career = mode === 'career' ? career.newCareer(this.world.state.ut) : null;
+    // A fresh seed per programme (the app may read the clock; the career may not): founders,
+    // hires and generated contracts differ from one career to the next.
+    this.career = mode === 'career' ? career.newCareer(this.world.state.ut, Math.floor(this.now()) >>> 0) : null;
     this.tutorial = mode === 'career' ? newTutorialState() : null;
     this.lostCrew.clear();
     this.hint.value = null;
@@ -257,6 +259,7 @@ export class GameSession {
     this.careerEvents = [];
     this.saves.remove('quick'); // F9 must not load the previous programme
     this.clearFlight();
+    this.shelved = [];
     this.memo.value = null;
     this.lastAutosave = -Infinity;
     this.autosave('New programme', true);
@@ -305,6 +308,7 @@ export class GameSession {
     this.launch = data.launch;
     this.preLaunch = data.preLaunch;
     this.record = data.record;
+    this.shelved = data.shelved ?? [];
     this.tutorial = c ? readTutorialState(data.tutorial) : null;
     this.lostCrew.clear();
     this.hint.value = null;
@@ -330,8 +334,16 @@ export class GameSession {
 
   private readSessionData(app: unknown): SessionData {
     if (!isObject(app)) return { launch: null, preLaunch: null, record: null };
-    const record = isObject(app.record) && typeof app.record.vesselId === 'string' ? (copy(app.record) as unknown as FlightRecord) : null;
-    return { launch: this.readRevertPoint(app.launch), preLaunch: this.readRevertPoint(app.preLaunch), record, tutorial: app.tutorial === undefined ? null : readTutorialState(app.tutorial) };
+    const isRecord = (x: unknown): x is FlightRecord => isObject(x) && typeof x.vesselId === 'string' && typeof x.vesselName === 'string' && Array.isArray(x.bodies);
+    const record = isRecord(app.record) ? copy(app.record) : null;
+    const shelved = Array.isArray(app.shelved) ? app.shelved.filter(isRecord).map(copy) : [];
+    return {
+      launch: this.readRevertPoint(app.launch),
+      preLaunch: this.readRevertPoint(app.preLaunch),
+      record,
+      tutorial: app.tutorial === undefined ? null : readTutorialState(app.tutorial),
+      shelved,
+    };
   }
 
   /** Wave 2 kept `{ launch, preLaunch, record }` of bare version-1 saves under `wexley.session`. */
@@ -343,7 +355,39 @@ export class GameSession {
   }
 
   private sessionData(): SessionData {
-    return { launch: this.launch, preLaunch: this.preLaunch, record: this.record, ...(this.tutorial ? { tutorial: this.tutorial } : {}) };
+    const shelved = this.shelvedRecords();
+    return { launch: this.launch, preLaunch: this.preLaunch, record: this.record, ...(this.tutorial ? { tutorial: this.tutorial } : {}), ...(shelved.length ? { shelved } : {}) };
+  }
+
+  /** The shelved records whose vessels are still in the world (the rest are dropped). */
+  private shelvedRecords(): FlightRecord[] {
+    const ids = new Set(this.world.state.vessels.map((v) => v.id));
+    this.shelved = this.shelved.filter((r) => ids.has(r.vesselId) && r.vesselId !== this.record?.vesselId);
+    return this.shelved;
+  }
+
+  /** Put a flight's record aside while its vessel stays in the world unattended. */
+  private shelve(rec: FlightRecord): void {
+    if (!this.world.state.vessels.some((v) => v.id === rec.vesselId)) return;
+    this.shelved = [...this.shelved.filter((r) => r.vesselId !== rec.vesselId), rec];
+  }
+
+  /** Take a vessel's shelved record back (null if it has none). */
+  private unshelve(id: VesselId): FlightRecord | null {
+    const rec = this.shelved.find((r) => r.vesselId === id) ?? null;
+    if (rec) this.shelved = this.shelved.filter((r) => r !== rec);
+    return rec;
+  }
+
+  /**
+   * The ledger entries that belong in a flight's memo: everything since its launch charge, or,
+   * for a flight picked up again from the tracking station (other flights have been flown since),
+   * only the entries about its vessel.
+   */
+  private flightLedger(rec: FlightRecord | null, from: number): CareerState['ledger'] {
+    if (!this.career) return [];
+    const all = career.ledgerSince(this.career, from);
+    return rec?.resumed ? all.filter((e) => e.vesselId === rec.vesselId) : all;
   }
 
   /** The running programme as a save. */
@@ -501,12 +545,14 @@ export class GameSession {
     if (!check.ok) return { ok: false, message: check.reason };
     this.memo.value = null;
     // Leaving whatever was being flown: it stays where it is (the hub flow checks safety first).
-    if (this.world.state.activeVesselId !== null) releaseActiveVessel(this.world);
+    if (this.world.state.activeVesselId !== null) this.world.releaseActiveVessel();
     this.preLaunch = this.revertPoint('Before launch');
     const removed = clearLaunchSite(this.world);
     if (this.programme) this.programme.stats.vesselsTerminated += removed.length;
     // Anything still on the pad is scrapped where it stands: its crew walk back to their desks.
-    if (this.career) for (const id of removed) this.toast([...crewHooks.standDown(this.career, id), ...career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx)]);
+    if (this.career) for (const id of removed) this.toast([...career.standDown(this.career, id), ...career.vesselLost(this.career, id, this.world.state.ut, this.careerCtx)]);
+    // The flight being left (if its vessel is still in the world) can be picked up again later.
+    if (this.record) this.shelve(this.record);
     const id = this.world.spawnOnPad(blueprint);
     if (this.programme) this.programme.stats.flightsLaunched++;
     const v = this.world.state.vessels.find((x) => x.id === id)!;
@@ -577,6 +623,7 @@ export class GameSession {
     this.careerEvents = [];
     this.launch = this.revertPoint('Fixture');
     this.preLaunch = null;
+    this.shelved = [];
     const v = this.world.state.vessels.find((x) => x.id === this.world.state.activeVesselId);
     this.record = v ? newRecord(v) : null;
     this.crewed.clear();
@@ -611,7 +658,6 @@ export class GameSession {
       const events = this.careerEvents;
       this.careerEvents = [];
       const notices = career.observe(this.career, s, events, this.world.system, this.world.catalogue);
-      crewHooks.observe(this.career, s, events, this.careerCtx);
       if (notices.length > 0) {
         this.toast(notices);
         if (notices.some((n) => n.kind === 'contract' || n.kind === 'allocation')) this.autosave(notices[0].text, false);
@@ -635,6 +681,8 @@ export class GameSession {
     let changed = false;
     if (this.career) this.careerEvents.push(...events);
     for (const e of events) {
+      // In order: a pod staged away takes its crew before a loss in the same batch is counted.
+      if (e.type === 'vesselSplit' && this.career) this.toast(career.vesselSplit(this.career, e.vesselId, e.newVesselId, this.world.state, this.careerCtx));
       if (e.type === 'vesselRemoved' && this.career) this.loseVessel(e.vesselId, e.ut);
       if (e.type === 'vesselRemoved' && this.crewed.has(e.vesselId)) {
         this.crewed.delete(e.vesselId);
@@ -670,7 +718,10 @@ export class GameSession {
   recoverById(id: VesselId, withMemo = true): boolean {
     const v = this.world.state.vessels.find((x) => x.id === id);
     if (!v) return false;
-    const rec = this.record?.vesselId === id ? this.record : null;
+    const current = this.record?.vesselId === id;
+    // Recovered from the tracking station after being left: its shelved record still tells the flight.
+    const shelvedRec = current ? undefined : this.shelved.find((r) => r.vesselId === id);
+    const rec = current ? this.record : shelvedRec ? { ...shelvedRec, resumed: true } : null;
     if (rec) observeRecord(rec, this.world.state, this.world.system);
     const crewed = isCrewed(v, this.world.catalogue);
     const name = v.name;
@@ -697,12 +748,14 @@ export class GameSession {
       if (crewNames.length) memo.lines.push(`Flight crew: ${crewNames.join(', ')}, back on the roster with the flight in their records.`);
       const from = rec?.ledgerFrom ?? before;
       if (this.career && from !== undefined) {
-        if (rec?.ledgerFrom === undefined && account) memo.lines.push(`Original launch cost: ${career.formatFunds(account.cost)} (charged at launch, not counted again below).`);
-        memo.lines.push(...moneyLines(career.ledgerSince(this.career, from)));
+        const entries = this.flightLedger(rec, from);
+        if (account && !entries.some((e) => e.kind === 'launch')) memo.lines.push(`Original launch cost: ${career.formatFunds(account.cost)} (charged at launch, not counted again below).`);
+        memo.lines.push(...moneyLines(entries), ...scienceLines(entries.filter((e) => e.vesselId === id)));
       }
       this.memo.value = memo;
     }
-    if (rec) this.clearFlight();
+    if (current) this.clearFlight();
+    this.unshelve(id);
     this.autosave(`Recovered: ${name}`);
     return true;
   }
@@ -712,19 +765,21 @@ export class GameSession {
     const v = this.world.state.vessels.find((x) => x.id === id);
     // Scrapped where it stands on the home world: the crew walk home. Anywhere else they are lost with it.
     const walkHome = !!v && v.situation === 'landed' && v.parentBodyId === this.home;
-    if (!terminateVessel(this.world, id)) return false;
-    if (this.career && walkHome) this.toast(crewHooks.standDown(this.career, id));
+    // The removal event is not passed on: the career is told below, crew walking home first.
+    if (!this.world.removeVessel(id, 'terminated')) return false;
+    if (this.career && walkHome) this.toast(career.standDown(this.career, id));
     this.loseVessel(id, this.world.state.ut);
     if (this.programme) this.programme.stats.vesselsTerminated++;
     this.crewed.delete(id);
     if (this.record?.vesselId === id) this.clearFlight();
+    this.unshelve(id);
     this.autosave('Vessel terminated');
     return true;
   }
 
   rename(id: VesselId, name: string): boolean {
-    if (!renameVessel(this.world, id, name)) return false;
-    if (this.record?.vesselId === id) this.record.vesselName = name.trim().slice(0, 40);
+    if (!this.world.renameVessel(id, name)) return false;
+    if (this.record?.vesselId === id) this.record.vesselName = name.trim().slice(0, VESSEL_NAME_MAX);
     this.autosave('Vessel renamed');
     return true;
   }
@@ -740,11 +795,22 @@ export class GameSession {
     if (s.activeVesselId === id) return { ok: true, message: `Resuming ${v.name}.` };
     if (!this.world.switchVessel(id)) return { ok: false, message: 'Switch refused: the current vessel is still in flight.' };
     if (this.record?.vesselId !== id) {
+      if (this.record) this.shelve(this.record);
       this.clearFlight();
-      this.record = newRecord(v);
+      const shelved = this.unshelve(id);
+      this.record = shelved ? { ...shelved, resumed: true } : newRecord(v);
     }
     this.bump();
     return { ok: true, message: `Now flying ${v.name}.` };
+  }
+
+  /**
+   * Back to 1x while nothing is being flown (entering a scene with no warp readout). Through the
+   * world's own method: with no active vessel, releasing it only resets the warp.
+   */
+  resetWarp(): void {
+    const s = this.world.state;
+    if (s.activeVesselId === null && s.warpIndex > 0) this.world.releaseActiveVessel();
   }
 
   /** What happens to the active vessel if the player leaves the flight now. */
@@ -759,7 +825,8 @@ export class GameSession {
    */
   leaveFlight(): void {
     const d = this.departure();
-    releaseActiveVessel(this.world);
+    this.world.releaseActiveVessel();
+    if (this.record && d.kind === 'safe') this.shelve(this.record);
     this.clearFlight();
     if (d.kind === 'doomed') {
       // The world removes it on the next step; save after that, so the loss is on file.
@@ -912,7 +979,10 @@ export class GameSession {
     const memo = flightMemo(this.record, this.world.system, { kind: 'lost', reason }, this.summaryLine());
     const crew = this.lostCrew.get(this.record.vesselId);
     if (crew) memo.lines.push(`Crew lost: ${crew.join(', ')}. Their ${crew.length === 1 ? 'plaque has' : 'plaques have'} been ordered for the memorial wall.`);
-    if (this.career && this.record.ledgerFrom !== undefined) memo.lines.push(...moneyLines(career.ledgerSince(this.career, this.record.ledgerFrom)));
+    if (this.career && this.record.ledgerFrom !== undefined) {
+      const entries = this.flightLedger(this.record, this.record.ledgerFrom);
+      memo.lines.push(...moneyLines(entries), ...scienceLines(entries.filter((e) => e.vesselId === this.record!.vesselId)));
+    }
     return memo;
   }
 }

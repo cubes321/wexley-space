@@ -8,7 +8,8 @@ import type { CareerContext, CareerResult, CareerState } from './types';
  *
  * - A career starts with `STARTING_PARTS` approved (everything Intern One uses, and the
  *   thermometer). They are not stored in the save: `career.tech.unlocked` holds only the node
- *   ids bought, so a Wave 4a save (`unlocked: []`) still has the starting parts.
+ *   ids bought. A Wave 4a career (before the tree, when every part was usable) is read with
+ *   every node approved; `readCareer` tells it by its empty crew roster.
  * - The builder shows a padlock with `lockedReason` on any part for which `isPartUnlocked` is
  *   false, and `checkLaunch` refuses a rocket containing one.
  * - `buyTech` spends science through `transact` (kind 'tech').
@@ -51,6 +52,11 @@ export const techForPart = (defId: string): TechNode | undefined => nodeOfPart.g
 
 export function newTechState(): TechState {
   return { unlocked: [] };
+}
+
+/** Every node approved: a career from before the tech tree (Wave 4a), which flew with every part. */
+export function allTechState(): TechState {
+  return { unlocked: TECH_TREE.map((n) => n.id) };
 }
 
 export function readTechState(raw: unknown): TechState {

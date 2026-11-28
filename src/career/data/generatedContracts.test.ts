@@ -28,6 +28,7 @@ import {
   holdMult,
   massMult,
   closeMult,
+  slotKey,
   terms,
 } from './generatedContracts';
 import { GEN_TEXT } from './generatedText';
@@ -369,5 +370,42 @@ describe('the headless rule', () => {
     expect(e.def.conditions.length).toBeGreaterThan(0);
     expect(e.def.gen?.key).toBe(`${e.def.gen!.template}:${e.def.gen!.body}`);
     expect(e.id).toMatch(/^g-\d+$/);
+  });
+});
+
+describe('the early board', () => {
+  it('has more distinct work than places before Pip: Brindle work comes low or high, each with its own key', () => {
+    const c = careerWith(EARLY);
+    const slots = eligibleSlots(capability(c));
+    const keys = slots.map(slotKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.length).toBeGreaterThan(GEN_OFFER_CAP);
+    expect(keys).toEqual(expect.arrayContaining(['orbit:brindle:low', 'orbit:brindle:high', 'drill:brindle:low', 'drill:brindle:high']));
+    // The board still never holds two offers with the same key, and over a few careers more than
+    // five different kinds of work turn up.
+    const seen = new Set<string>();
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const board = generated(careerWith(EARLY, seed)).map((e) => e.def.gen!.key);
+      expect(new Set(board).size).toBe(board.length);
+      board.forEach((k) => seen.add(k));
+    }
+    expect(seen.size).toBeGreaterThan(GEN_OFFER_CAP);
+  });
+
+  it('a low drill stays low and a high one high; a key from before the variants blocks both', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      for (const e of generated(careerWith(EARLY, seed)).filter((x) => x.def.gen?.template === 'drill')) {
+        const min = (e.def.conditions[0] as { min: number }).min;
+        expect(e.def.gen!.key.endsWith(':low') ? min <= 40_000 : min >= 60_000).toBe(true);
+      }
+    }
+    const c = careerWith(EARLY);
+    for (const e of generated(c)) declineContract(c, e.id, 1);
+    const old = generated(careerWith(EARLY)).find((e) => e.def.gen?.body === 'brindle')!;
+    expect(old).toBeDefined();
+    const legacy = { ...structuredClone(old), id: 'g-old', status: 'active' as const, def: { ...structuredClone(old.def), id: 'g-old', gen: { ...old.def.gen!, key: `${old.def.gen!.template}:brindle` } } };
+    c.contracts.list.push(legacy);
+    refreshGenerated(c, 2 * GEN_REFRESH_INTERVAL);
+    expect(generated(c, 'offered').some((e) => e.def.gen!.template === old.def.gen!.template && e.def.gen!.body === 'brindle')).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ import { formatUt } from '../../../ui/map/format';
 import { availableCrew, crewSummary, HIRE_STEP, hireCrew, hirePrice, livingCrew, lostCrew, MAX_ROSTER, MENTOR_DISCOUNT_PER_LEVEL, mentoringDiscount } from '../../crew';
 import { FOUNDING_CREW } from '../../data/crewNames';
 import { formatFunds } from '../../economy';
-import { CareerPage } from '../common';
+import { CareerPage, redrawWhileTimeMoves } from '../common';
 import { IdCard, STAFF_CSS } from './IdCard';
 import { Portrait } from './Portrait';
 
@@ -131,19 +131,26 @@ export function createScene(): Scene {
   let mount: SceneMount;
   let backdrop: Backdrop;
   const offs: (() => void)[] = [];
+  let redraw: ReturnType<typeof redrawWhileTimeMoves>;
   return {
-    simulates: false,
+    // The world keeps running, as at the hub (flight keys held back), so time does not stand still.
+    simulates: true,
+    flightInput: false,
+    timeWarp: false,
     enter(c: GameContext, m: SceneMount) {
       ctx = c;
       mount = m;
       backdrop = new Backdrop(ctx.system, 'grid');
       mount.layer.addChild(backdrop.graphics);
       const back = () => ctx.scenes.goTo('hub');
-      render(<Staff ctx={ctx} onBack={back} />, mount.ui);
+      const draw = () => render(<Staff ctx={ctx} onBack={back} />, mount.ui);
+      draw();
+      redraw = redrawWhileTimeMoves(draw);
       offs.push(ctx.input.on('escape', back));
     },
-    frame() {
+    frame(realDt: number) {
       backdrop.draw(ctx.app.screen.width, ctx.app.screen.height);
+      redraw.frame(realDt, ctx.world.state.ut);
     },
     exit() {
       for (const off of offs.splice(0)) off();

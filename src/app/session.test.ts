@@ -4,7 +4,7 @@ import type { World } from '../core/types';
 import { NEUTRAL_INPUT, PHYSICS_DT } from '../core/types';
 import { createWorld } from '../core/world';
 import { PART_CATALOGUE } from '../data/parts';
-import { STARTER_ROCKET } from '../data/starterRocket';
+import { buildBlueprint, STARTER_ROCKET } from '../data/starterRocket';
 import { HALDEN_SYSTEM } from '../data/system';
 import { loadFixture } from './fixtures';
 import { GameSession, memoryStore, STORAGE_KEYS } from './session';
@@ -406,12 +406,36 @@ describe('game session: career mode (S12)', () => {
     expect(session.career!.funds).toBe(20_000);
   });
 
-  it("recovering a flight resumed from the tracking station quotes the original launch cost", () => {
+  it('a flight resumed from the tracking station keeps its record: number, highlights and only its own money', () => {
+    const { session, world, store } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.leaveFlight();
+    // Another flight in between: its launch charge is not this flight's business.
+    world.state.vessels.find((v) => v.id === id)!.landedSurfaceAngle! += 0.01; // off the pad, so it is not cleared
+    session.launchRocket(STARTER_ROCKET);
+    session.leaveFlight();
+    // The shelf survives a save and a reload.
+    const again = setup(store);
+    expect(again.session.continueProgramme().ok).toBe(true);
+    expect(again.session.fly(id).ok).toBe(true);
+    expect(again.session.record).toMatchObject({ vesselId: id, flightNumber: 1, resumed: true });
+    again.session.leaveFlight();
+    expect(again.session.recoverById(id)).toBe(true);
+    const text = again.session.memo.value!.lines.join(' ');
+    expect(text).toContain('Programme flight no. 1.');
+    expect(text).not.toContain('Original launch cost');
+    expect(text).toMatch(/Money in: recovery refund §[\d,]+\. Money out: launch §19,900\./);
+  });
+
+  it('a vessel with no record of its own launch (a fixture, say) still quotes the original launch cost', () => {
     const { session, world } = setup();
     session.newProgramme('Career', 'career');
     session.launchRocket(STARTER_ROCKET);
     const id = world.state.activeVesselId!;
     session.leaveFlight();
+    (session as unknown as { shelved: unknown[] }).shelved = []; // as in a save from before records were kept
     expect(session.fly(id).ok).toBe(true);
     session.leaveFlight();
     expect(session.recoverById(id)).toBe(true);
@@ -419,10 +443,84 @@ describe('game session: career mode (S12)', () => {
     expect(text).toContain('Original launch cost: §19,900');
     expect(text).toMatch(/Money in: recovery refund §18,905\./);
   });
+
+  it('launching over a flight still in the world shelves its record; a debug world clears the shelf', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const first = world.state.activeVesselId!;
+    world.state.vessels.find((v) => v.id === first)!.landedSurfaceAngle! += 0.01; // off the pad
+    session.launchRocket(STARTER_ROCKET); // straight from the builder, not via the hub
+    session.leaveFlight();
+    expect(session.fly(first).ok).toBe(true);
+    expect(session.record).toMatchObject({ vesselId: first, flightNumber: 1 });
+    session.adoptCurrentState();
+    expect((session as unknown as { shelved: unknown[] }).shelved).toEqual([]);
+  });
+
+  it('entering a scene with no warp readout puts the world back to 1x (nothing being flown only)', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    world.state.warpIndex = 5;
+    session.resetWarp();
+    expect(world.state.warpIndex).toBe(0);
+    session.launchRocket(STARTER_ROCKET);
+    world.state.warpIndex = 2;
+    session.resetWarp(); // a vessel is being flown: left alone
+    expect(world.state.warpIndex).toBe(2);
+  });
+
+  it('the post-flight memo has a science line, and science toasts carry their amount', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    session.launchRocket(STARTER_ROCKET);
+    const id = world.state.activeVesselId!;
+    session.career!.science = 0;
+    // A reading transmitted from this vessel, and research spending (not this flight's).
+    session.career!.ledger.push(
+      { seq: session.career!.counters.ledgerSeq++, ut: 1, kind: 'science', funds: 0, science: 7, text: 'Transmitted', vesselId: id },
+      { seq: session.career!.counters.ledgerSeq++, ut: 2, kind: 'tech', funds: 0, science: -5, text: 'Research approved' },
+    );
+    fly(world, 1);
+    world.state = { ...world.state, vessels: world.state.vessels.filter((v) => v.id !== id) };
+    const memo = session.lossMemo('crashed')!;
+    expect(memo.lines.join(' ')).toMatch(/Science filed: readings 7 science\./);
+  });
 });
 
 
 describe('game session: crew and onboarding (S15)', () => {
+  it('a pod staged away takes its own crew, through the real world and the session; lost in the same batch, only its crew is lost', () => {
+    const { session, world } = setup();
+    session.newProgramme('Career', 'career');
+    const below = { kind: 'stack' as const, parentNode: 'bottom', childNode: 'top' };
+    const twoPods = buildBlueprint(
+      'Two Pods',
+      [
+        { id: 'upper', defId: 'pod-s', parentId: null, attach: null, stage: -1 },
+        { id: 'sep', defId: 'decoupler-s', parentId: 'upper', attach: below, stage: 0 },
+        { id: 'lower', defId: 'pod-s', parentId: 'sep', attach: below, stage: -1 },
+      ],
+      PART_CATALOGUE,
+    );
+    expect(session.launchRocket(twoPods).ok).toBe(true);
+    const id = world.state.activeVesselId!;
+    const crew = () => session.career!.crew.roster.filter((m) => m.status !== 'available');
+    expect(crew().map((m) => m.vesselId)).toEqual([id, id]);
+    const events = world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true });
+    const split = events.find((e) => e.type === 'vesselSplit');
+    expect(split).toBeDefined();
+    const lowerId = split!.type === 'vesselSplit' ? split!.newVesselId : '';
+    // The lower pod is destroyed in the same batch as the split.
+    const removed = world.removeVessel(lowerId, 'crashed')!;
+    session.onEvents([...events, removed]);
+    session.observe();
+    const [a, b] = crew();
+    expect(a).toMatchObject({ status: 'assigned', vesselId: id });
+    expect(b).toMatchObject({ status: 'lost' });
+    expect(b.record.lost!.vesselName).toBeTruthy();
+  });
+
   it('a rocket scrapped on the pad sends its crew back to their desks; one terminated in orbit loses them', () => {
     const { session, world } = setup();
     session.newProgramme('Career', 'career');

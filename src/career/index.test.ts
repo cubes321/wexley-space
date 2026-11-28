@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TECH_TREE } from './tech';
 import { CareerDataError, copyCareer, newCareer, readCareer } from './index';
 import { acceptContract } from './contracts';
 import { buyTech, isPartUnlocked } from './tech';
@@ -24,11 +25,25 @@ describe('career state', () => {
     expect(() => readCareer({ ...good, funds: 'many' })).toThrow(/funds or science/);
     expect(() => readCareer({ ...good, contracts: { list: [{ id: 'x' }] } })).toThrow(/damaged: a contract is malformed/);
     // Missing optional slices are repaired with defaults (a Wave 4b slice may not exist yet in old saves).
-    const { crew: _crew, tech: _tech, scienceData: _sd, ...rest } = good;
+    const { tech: _tech, scienceData: _sd, ...rest } = good;
     const repaired = readCareer(rest);
     expect(repaired.crew).toEqual(newCareer().crew);
     expect(repaired.tech).toEqual({ unlocked: [] });
     expect(repaired.scienceData).toEqual({ log: [] });
+  });
+
+  it('a Wave 4a career (an empty crew roster, or none) keeps every part it could fly; a 4b one does not', () => {
+    const good = JSON.parse(JSON.stringify(newCareer()));
+    const all = TECH_TREE.map((n) => n.id);
+    expect(readCareer({ ...good, crew: { roster: [] }, tech: { unlocked: [] } }).tech.unlocked).toEqual(all);
+    const { crew: _crew, ...noCrew } = good;
+    expect(readCareer(noCrew).tech.unlocked).toEqual(all);
+    const c = readCareer({ ...good, crew: { roster: [] } });
+    expect(isPartUnlocked(c, 'probe-s')).toBe(true);
+    expect(c.crew.roster).toHaveLength(4); // and it gets the founding crew
+    // A Wave 4b career with nothing bought stays as it is.
+    expect(readCareer(good).tech.unlocked).toEqual([]);
+    expect(isPartUnlocked(readCareer(good), 'probe-s')).toBe(false);
   });
 });
 

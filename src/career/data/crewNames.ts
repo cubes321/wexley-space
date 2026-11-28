@@ -38,6 +38,45 @@ export const FOUNDING_CREW: PersonnelEntry[] = [
   },
 ];
 
+/**
+ * Everyone who might have been in the founding cohort. A new programme's four founders are drawn
+ * from this list by the career's seed (`newCrewState(seed)`), so careers do not all start with the
+ * same people; without a seed (tests, saves from before seeds were drawn) it is `FOUNDING_CREW`.
+ */
+export const FOUNDING_POOL: PersonnelEntry[] = [
+  ...FOUNDING_CREW,
+  {
+    name: 'Rosalind Achterberg',
+    title: 'Principal, Upward Mobility',
+    note: 'Joined from Payroll after spotting a rounding error in the moon budget. Has not been allowed back to Payroll.',
+  },
+  {
+    name: 'Kwame Asante-Lowe',
+    title: 'Lead Associate, Thrust Governance',
+    note: 'Insists on a pre-flight checklist for the pre-flight checklist. It is laminated.',
+  },
+  {
+    name: 'Beatrice Holloway',
+    title: 'Coordinator, Gravitational Disengagement',
+    note: 'Former netball captain. Treats every countdown as a team-building exercise.',
+  },
+  {
+    name: 'Hamish Delacroix-Ng',
+    title: 'Associate, Cabin Pressure Assurance',
+    note: 'Applied by mistake while looking for the car park permit form. Passed every test anyway.',
+  },
+  {
+    name: 'Ingrid Saltmarsh',
+    title: 'Senior Analyst, Altitude Outcomes',
+    note: 'Keeps a spreadsheet of every cloud she has flown through. Nobody has asked to see it.',
+  },
+  {
+    name: 'Oluwaseun Pike',
+    title: 'Head of Horizon Strategy',
+    note: 'Describes the view from orbit as "on brand". Means it as the highest praise.',
+  },
+];
+
 export const FIRST_NAMES = [
   'Agnes', 'Alistair', 'Amara', 'Barnaby', 'Beatrix', 'Cedric', 'Clementine', 'Dalia', 'Edmund', 'Eilidh',
   'Farhan', 'Florence', 'Gideon', 'Harriet', 'Idris', 'Imogen', 'Jasper', 'Juniper', 'Kofi', 'Lorna',

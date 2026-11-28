@@ -1,4 +1,4 @@
-import type { BodyDef, OrbitElements, StarSystem, VesselId, VesselState, World, WorldState } from '../core/types';
+import type { BodyDef, OrbitElements, StarSystem, VesselState, World, WorldState } from '../core/types';
 import { altitudeAt } from '../core/bodies/surface';
 import { wrapAngle } from '../core/math/vec2';
 import { periapsisRadius, stateToElements } from '../core/orbit';
@@ -6,44 +6,10 @@ import { canEnterRails, railsFloorRadius } from '../core/flight/rails';
 import { SWITCH_RANGE } from '../core/world';
 
 /**
- * Programme-level operations on the world that the core has no method for yet (S11):
- * releasing the active vessel when the player returns to the hub, renaming and terminating
- * vessels from the tracking station, and the read-only questions the hub and flight scene ask
- * (what is on the pad, is it safe to leave, which vessels are close enough to switch to).
- *
- * These are the only places the app edits `world.state` field by field. They belong in
- * `src/core/world.ts` (see the S11 report's change requests); until then they live here, tested,
- * and nothing else in the UI writes to the state.
+ * Read-only questions about the programme's fleet that the hub, the tracking station and the
+ * flight scene ask (S11): what is on the pad, is it safe to leave, which vessels are close
+ * enough to switch to. Releasing, renaming and removing vessels are `World` methods.
  */
-
-/** Stop flying the active vessel: its throttle is cut and it stays in the world; warp back to 1x. */
-export function releaseActiveVessel(world: World): void {
-  const v = world.state.vessels.find((x) => x.id === world.state.activeVesselId);
-  if (v) v.throttle = 0;
-  world.state.activeVesselId = null;
-  world.state.warpIndex = 0;
-}
-
-/** Give a vessel a new name (trimmed, at most 40 characters). False if no such vessel or empty. */
-export function renameVessel(world: World, id: VesselId, name: string): boolean {
-  const v = world.state.vessels.find((x) => x.id === id);
-  const clean = name.trim().slice(0, 40);
-  if (!v || !clean) return false;
-  v.name = clean;
-  return true;
-}
-
-/** Remove a vessel from the world for good. False if there is no such vessel. */
-export function terminateVessel(world: World, id: VesselId): boolean {
-  const s = world.state;
-  if (!s.vessels.some((v) => v.id === id)) return false;
-  s.vessels = s.vessels.filter((v) => v.id !== id);
-  if (s.activeVesselId === id) {
-    s.activeVesselId = null;
-    s.warpIndex = 0;
-  }
-  return true;
-}
 
 /** Vessels standing on the launch pad (the same test `clearLaunchSite` uses). */
 export function padOccupants(state: WorldState, system: StarSystem, radius = 100): VesselState[] {

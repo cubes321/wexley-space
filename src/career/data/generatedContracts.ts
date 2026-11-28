@@ -21,8 +21,10 @@ import { GEN_TEXT, formatDays, formatKm, formatKmRange, formatTonnes, type GenTe
  * - **Money.** `contractValue`: a share of what an equivalent milestone pays, from the delta-v
  *   (pad to target) on the milestone ladder's own curve. 20% advance, 80% on completion, 30%
  *   penalty if a deadline is missed (so signing and failing never makes money).
- * - **Supply.** At most `GEN_OFFER_CAP` generated offers at once, never two with the same
- *   template and body on the board (offered or active). Offers are withdrawn after a while.
+ * - **Supply.** At most `GEN_OFFER_CAP` generated offers at once, never two with the same key on
+ *   the board (offered or active): the template and body, and for work around Brindle a variant
+ *   (low or high orbit, low or high drill), so the early board (Brindle and two moon flybys)
+ *   has eight distinct slots for its five places. Offers are withdrawn after a while.
  */
 
 export const GEN_OFFER_CAP = 5;
@@ -136,12 +138,20 @@ export function capability(career: CareerState): Capability {
 
 // --- Candidates ---------------------------------------------------------------------------------------
 
+export type GenVariant = 'low' | 'high';
+
+/** The board's duplicate key for a slot: template, body and variant. */
+export const slotKey = (s: Pick<GenSlot, 'template' | 'variant'> & { body: { id: BodyId } }): string =>
+  `${s.template}:${s.body.id}${s.variant ? `:${s.variant}` : ''}`;
+
 /** Relative weights of the templates, before the frontier bias. */
 export const TEMPLATE_WEIGHT: Record<GenTemplateId, number> = { flyby: 1, orbit: 1.2, station: 0.8, delivery: 1, 'return-orbit': 0.8, 'return-land': 0.8, drill: 0.9 };
 
 export interface GenSlot {
   template: GenTemplateId;
   body: GenBody;
+  /** Work around the home world comes low or high (orbit window, drill altitude); its own key. */
+  variant?: GenVariant;
   /** Stage proven by completing it (-1: none). */
   stage: number;
   /** Base delta-v beyond low Brindle orbit (km/s), before the roll. */
@@ -164,16 +174,20 @@ export function frontierWeight(stage: number, proven: number, dv: number, reach:
 export function eligibleSlots(cap: Capability): GenSlot[] {
   if (!cap.open) return [];
   const out: GenSlot[] = [];
-  const add = (template: GenTemplateId, body: GenBody, stage: number, dv: number) => {
+  const add = (template: GenTemplateId, body: GenBody, stage: number, dv: number, variant?: GenVariant) => {
     if (dv > cap.reach + DV_REACH) return;
-    out.push({ template, body, stage, dv, weight: TEMPLATE_WEIGHT[template] * frontierWeight(stage, cap.proven[body.id] ?? -1, dv, cap.reach) });
+    // A template offered in two variants shares its weight between them.
+    const weight = (TEMPLATE_WEIGHT[template] * frontierWeight(stage, cap.proven[body.id] ?? -1, dv, cap.reach)) / (variant ? 2 : 1);
+    out.push({ template, body, stage, dv, weight, ...(variant ? { variant } : {}) });
   };
   for (const b of GEN_BODIES) {
     const p = cap.proven[b.id] ?? -1;
     if (b.region === 'home') {
-      add('orbit', b, 1, 0);
-      add('station', b, 1, 0);
-      add('drill', b, -1, 0);
+      for (const variant of ['low', 'high'] as const) {
+        add('orbit', b, 1, 0, variant);
+        add('station', b, 1, 0, variant);
+        add('drill', b, -1, 0, variant);
+      }
       if (p >= 3) add('return-orbit', b, 3, 0.1); // once "Return on Investment" is done
       continue;
     }
@@ -223,11 +237,17 @@ interface OrbitRoll {
   extraDv: number;
 }
 
-/** An orbit window at `b` (altitudes in km): tolerance `widen` of the target, never below low orbit. */
-function rollOrbit(b: GenBody, rng: Rng, widen: number): OrbitRoll {
+/**
+ * An orbit window at `b` (altitudes in km): tolerance `widen` of the target, never below low orbit.
+ * A variant keeps the target periapsis in the lower or upper half of the usual range.
+ */
+function rollOrbit(b: GenBody, rng: Rng, widen: number, variant?: GenVariant): OrbitRoll {
   const lo = b.lowOrbit;
   const hi = Math.min(0.25 * b.soi, 3 * b.radius);
-  const peT = lo * 1.2 + rng() * (hi * 0.4 - lo * 1.2);
+  const [from, to] = [lo * 1.2, hi * 0.4];
+  const mid = (from + to) / 2;
+  const [a, z] = variant === 'low' ? [from, mid] : variant === 'high' ? [mid, to] : [from, to];
+  const peT = a + rng() * (z - a);
   const apT = rng() < 0.5 ? peT * (1 + 0.2 * rng()) : peT + rng() * (hi - peT);
   const minHalf = Math.max(2, 0.2 * lo);
   const half = (t: number) => Math.max(widen * t, minHalf);
@@ -242,6 +262,7 @@ const HOLD_DAYS: Record<GenRegion, number[]> = { home: [2, 3, 5, 7, 10], moon: [
 const DELIVERY_TONNES: Record<GenRegion, number[]> = { home: [], moon: [1, 1.5, 2, 3, 4], planet: [1, 1.5, 2, 3], far: [1, 1.5, 2] };
 const FLYBY_RATIO = [2, 3, 5, 8, 12];
 const DRILL_KM = [15, 25, 40, 60, 80, 100];
+const DRILL_KM_BY: Record<GenVariant, number[]> = { low: [15, 25, 40], high: [60, 80, 100] };
 const DRILL_WITHIN = [2_000, 5_000, 10_000, 25_000];
 /** How long an offer stays on the board unsigned (days). */
 const OFFER_DAYS: Record<GenRegion, number> = { home: 20, moon: 20, planet: 60, far: 60 };
@@ -278,7 +299,7 @@ export function rollContract(slot: GenSlot, rng: Rng, seq: number, usedText: Rea
     case 'orbit':
     case 'station': {
       const station = slot.template === 'station';
-      const o = rollOrbit(b, rng, station ? 0.15 : 0.1);
+      const o = rollOrbit(b, rng, station ? 0.15 : 0.1, slot.variant);
       dv += o.extraDv;
       if (station) hold = pick(rng, HOLD_DAYS[b.region]);
       conditions = [{ kind: 'orbitWindow', body: b.id, peMin: o.peMin * 1e3, peMax: o.peMax * 1e3, apMin: o.apMin * 1e3, apMax: o.apMax * 1e3, ...(station ? { hold: hold * DAY } : {}) }];
@@ -309,7 +330,7 @@ export function rollContract(slot: GenSlot, rng: Rng, seq: number, usedText: Rea
       break;
     }
     case 'drill': {
-      const km = pick(rng, DRILL_KM);
+      const km = pick(rng, slot.variant ? DRILL_KM_BY[slot.variant] : DRILL_KM);
       const within = pick(rng, DRILL_WITHIN);
       conditions = [
         { kind: 'altitude', body: b.id, min: km * 1e3 },
@@ -339,7 +360,7 @@ export function rollContract(slot: GenSlot, rng: Rng, seq: number, usedText: Rea
     ...(hasDeadline ? { deadline: deadlineDays(b, legs, hold) * DAY } : {}),
     conditions,
     ...(sequence ? { sequence: true } : {}),
-    gen: { template: slot.template, body: b.id, stage: slot.stage, dv: Math.round(dv * 100) / 100, key: `${slot.template}:${b.id}`, text: textIndex },
+    gen: { template: slot.template, body: b.id, stage: slot.stage, dv: Math.round(dv * 100) / 100, key: slotKey(slot), text: textIndex },
   };
   return { def, offerDays: OFFER_DAYS[b.region] };
 }
@@ -372,7 +393,8 @@ export function topUpGenerated(career: CareerState, ut: number, limit = GEN_OFFE
     const board = career.contracts.list.filter(onBoard);
     if (board.filter((c) => c.status === 'offered').length >= GEN_OFFER_CAP) break;
     const keys = new Set(board.map((c) => c.def.gen?.key));
-    const open = slots.filter((s) => !keys.has(`${s.template}:${s.body.id}`));
+    // A contract from before the variants (key without one) blocks both of its variants.
+    const open = slots.filter((s) => !keys.has(slotKey(s)) && !keys.has(slotKey({ ...s, variant: undefined })));
     if (open.length === 0) break;
     const rng = makeRng(career.counters.seed);
     const total = open.reduce((t, s) => t + s.weight, 0);

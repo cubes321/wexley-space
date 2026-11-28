@@ -15,6 +15,7 @@ import { createFlightAudio, type FlightAudio } from '../../audio';
 import { createFlightFx, type FlightFx, type FlightFrame } from '../../render/fx';
 import { FlightMenus, type FlightMenuActions, type FlightMenuModel, type LeaveTarget } from './FlightMenus';
 import { cycleTarget } from '../../app/programmeOps';
+import { lastSeenAt } from '../../app/flightRecord';
 
 /**
  * The flight scene: sky, the parent body's limb and launch pad, every vessel in this sphere of
@@ -42,6 +43,9 @@ const HUD_INTERVAL = 0.1;
 const RAILS_MESSAGE_GAP = 20;
 /** A landed vessel that has been at least this high (m) is offered for recovery. */
 const RECOVER_HINT_MIN_ALTITUDE = 100;
+/** Zoom (pixels per metre) for the scene of a crash the flight view did not see happen. */
+const LOST_VIEW_PPM = 1.5;
+
 /** Real seconds the crash of a vessel the player switched to is shown before control returns. */
 const RESUME_AFTER = 2;
 
@@ -328,7 +332,18 @@ export function createScene(): Scene {
         fx.frame(fxFrame);
         audio.frame(fxFrame);
         // Keep the world where the camera last was (the crash plays out against the ground, not
-        // a black void), and keep the effects' shake.
+        // a black void), and keep the effects' shake. Opened with no vessel (it was lost while the
+        // map was up): look at the place the flight's vessel was last seen.
+        if (!lastBodyId) {
+          const seen = lastSeenAt(ctx.session.record, ctx.system, state.ut);
+          if (seen) {
+            lastBodyId = seen.body.id;
+            camera.upOffset = seen.body.parent === null ? STAR_UP_OFFSET : 0;
+            camera.width = width;
+            camera.height = height;
+            camera.reset(seen.pos, LOST_VIEW_PPM);
+          }
+        }
         const last = lastBodyId ? ctx.system.bodies[lastBodyId] : undefined;
         if (last) {
           camera.width = width;

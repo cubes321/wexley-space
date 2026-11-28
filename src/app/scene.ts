@@ -68,6 +68,12 @@ export interface Scene {
    * W or Space cannot throttle or stage the last active vessel unseen.
    */
   readonly flightInput?: boolean;
+  /**
+   * May the player change time warp here? Default true. Scenes with no warp readout (the career
+   * offices) set it false: the world runs at 1x there (it is reset on entering) and the warp keys
+   * are held back, so deadlines do not race by unseen.
+   */
+  readonly timeWarp?: boolean;
   enter(ctx: GameContext, mount: SceneMount, params: Record<string, unknown>): void;
   /**
    * Called once per animation frame, after any world steps. `realDt` is wall-clock seconds

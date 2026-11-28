@@ -4,6 +4,7 @@ import { signal } from '@preact/signals';
 import type { Blueprint, ControlInput, SimEvent } from '../core/types';
 import { NEUTRAL_INPUT } from '../core/types';
 import { createWorld } from '../core/world';
+import { seatsNeeded } from '../career';
 import { PART_CATALOGUE } from '../data/parts';
 import { HALDEN_SYSTEM } from '../data/system';
 import { InputManager } from '../input';
@@ -15,7 +16,6 @@ import { AppOverlay } from './overlay';
 import type { PadPromptState } from './ui';
 import type { GameContext, Scene, SceneMount, SceneName } from './scene';
 import { SCENES } from './scenes';
-import { crewHooks } from '../career/scenes/staff/crewHooks';
 import { createGuideVoice } from '../audio/guide';
 import { TRAINING_VOICE_KEYS, trainingControls } from './training/steps';
 import { controlFacts } from './training/facts';
@@ -83,6 +83,7 @@ async function boot(): Promise<void> {
     sceneSignal.value = name;
     currentScene = factory();
     currentScene.enter(ctx, currentMount, params);
+    if (currentScene.timeWarp === false) session.resetWarp();
     session.setScene(name);
   };
 
@@ -120,7 +121,7 @@ async function boot(): Promise<void> {
 
   /** Career mode, a crewed rocket the programme may launch: ask who flies first (S15). */
   const chooseCrew = (blueprint: Blueprint): void => {
-    if (session.career && crewHooks.seatsNeeded(blueprint, PART_CATALOGUE) > 0 && session.checkLaunch(blueprint).ok) crewPrompt.value = blueprint;
+    if (session.career && seatsNeeded(blueprint.parts, PART_CATALOGUE) > 0 && session.checkLaunch(blueprint).ok) crewPrompt.value = blueprint;
     else launchNow(blueprint);
   };
 
@@ -210,7 +211,7 @@ async function boot(): Promise<void> {
   let autopilot: { pilot: Autopilot; mode: 'ascend' | 'descend' } | null = null;
   const sampleInput = (): ControlInput => {
     // Hub and tracking station: only time warp reaches the world.
-    if (currentScene?.flightInput === false) return input.sampleWarpOnly();
+    if (currentScene?.flightInput === false) return currentScene.timeWarp === false ? NEUTRAL_INPUT : input.sampleWarpOnly();
     const kb = input.sample();
     // Flight Training's hand on the controls: warp down for the burn, the lean limiter, the parachute lock.
     const tv = session.trainingView.value;

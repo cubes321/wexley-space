@@ -87,3 +87,26 @@ export function CareerPage(props: { kicker: string; title: string; career: Caree
     </div>
   );
 }
+
+/** Real seconds between redraws of a career scene while game time moves (countdowns, ages). */
+export const CAREER_REDRAW_SECONDS = 0.5;
+
+/**
+ * The career scenes keep the world running (`simulates: true`, as the hub does, with flight keys
+ * held back) so time does not stand still while the player reads the board. Their panels redraw
+ * on career changes; this redraws them a couple of times a second while the clock moves, so
+ * deadlines and offer expiries count down. Call `frame(realDt, ut)` from the scene's frame.
+ */
+export function redrawWhileTimeMoves(draw: () => void): { frame(realDt: number, ut: number): void } {
+  let clock = 0;
+  let lastUt = Number.NaN;
+  return {
+    frame(realDt: number, ut: number) {
+      clock += realDt;
+      if (clock < CAREER_REDRAW_SECONDS || ut === lastUt) return;
+      clock = 0;
+      if (!Number.isNaN(lastUt)) draw();
+      lastUt = ut;
+    },
+  };
+}
