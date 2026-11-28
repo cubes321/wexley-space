@@ -27,6 +27,8 @@ import {
   type Design,
 } from './model';
 import { designReport, readoutEnvironments, thrustBalance } from './report';
+import { NEUTRAL_INPUT, PHYSICS_DT } from '../../core/types';
+import { createWorld } from '../../core/world';
 
 const SNAP = 0.5;
 
@@ -185,8 +187,9 @@ describe('placement rules', () => {
     expect(d.parts.find((p) => p.defId === 'fin-s')!.flip).toBe(true);
     // The same spot is now taken.
     expect(findSnap(d, CAT, fin, { x: 1.0, y: -1.55 }, 0.05, false)).toBeNull();
-    // Parts that are not radially attachable never snap to sides.
-    expect(findSnap(d, CAT, newAssembly('tank-s-1000', CAT), { x: -1.2, y: -1.55 }, 0.3, false)).toBeNull();
+    // Parts that are not radially attachable (an engine) never snap to sides; liquid tanks do.
+    expect(findSnap(d, CAT, newAssembly('engine-s-liquid', CAT), { x: -1.2, y: -1.55 }, 0.3, false)).toBeNull();
+    expect(findSnap(d, CAT, newAssembly('tank-s-1000', CAT), { x: -1.25, y: -1.55 }, 0.3, false)?.attach).toMatchObject({ kind: 'radial', side: 'left' });
   });
 
   it('places a symmetric pair and picks the pair up together', () => {
@@ -384,6 +387,80 @@ describe('inserting into the middle of a stack', () => {
     // Without symmetry it goes into one stack only.
     const one = findSnap(d, CAT, asm, noses[0].pos, SNAP, false)!;
     expect(ofDef(attachAssembly(d, CAT, asm, one), 'tank-s-2000')).toHaveLength(2);
+  });
+});
+
+describe('liquid boosters', () => {
+  const H = (defId: string) => CAT[defId].size.h;
+
+  /** A core stage with two liquid boosters on brackets, built with symmetry the way a player would. */
+  function liquidBoosterRocket(): Design {
+    let d = emptyDesign('Matrix Management');
+    d = drop(d, 'pod-s', { x: 0, y: 0 });
+    d = drop(d, 'chute-s', { x: 0, y: 0.7 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -1.55 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -3.3 });
+    d = drop(d, 'decoupler-s', { x: 0, y: -4.25 });
+    d = drop(d, 'tank-s-2000', { x: 0, y: -5.45 });
+    d = drop(d, 'engine-s-liquid', { x: 0, y: -7.2 });
+    d = drop(d, 'decoupler-radial', { x: -0.75, y: -5.45 }, true);
+    const bracket = d.parts.find((p) => p.defId === 'decoupler-radial' && p.pos.x < 0)!;
+    const sideX = bracket.pos.x - CAT['decoupler-radial'].size.w / 2 - CAT['tank-s-2000'].size.w / 2;
+    d = drop(d, 'tank-s-2000', { x: sideX, y: bracket.pos.y }, true);
+    const side = d.parts.find((p) => p.defId === 'tank-s-2000' && p.pos.x < -0.1)!;
+    d = drop(d, 'engine-s-liquid', { x: side.pos.x, y: side.pos.y - H('tank-s-2000') / 2 - H('engine-s-liquid') / 2 }, true);
+    return d;
+  }
+
+  it('a liquid tank goes on a bracket, mirrored, and takes an engine underneath', () => {
+    const d = liquidBoosterRocket();
+    const sideTanks = d.parts.filter((p) => p.defId === 'tank-s-2000' && Math.abs(p.pos.x) > 0.1);
+    expect(sideTanks).toHaveLength(2);
+    expect(sideTanks.map((t) => t.attach)).toEqual([
+      { kind: 'radial', side: 'left', offsetY: 0 },
+      { kind: 'radial', side: 'right', offsetY: 0 },
+    ]);
+    expect(sideTanks[0].pos.x).toBeCloseTo(-sideTanks[1].pos.x, 9);
+    const sideEngines = d.parts.filter((p) => p.defId === 'engine-s-liquid' && Math.abs(p.pos.x) > 0.1);
+    expect(sideEngines.map((e) => e.parentId).sort()).toEqual(sideTanks.map((t) => t.id).sort());
+  });
+
+  it('stages like solid boosters: lit with the core, dropped by the brackets, then the upper stage', () => {
+    const d = liquidBoosterRocket();
+    const stageOf = (pred: (p: BlueprintPart) => boolean) => [...new Set(d.parts.filter(pred).map((p) => p.stage))].sort();
+    expect(stageOf((p) => p.defId === 'engine-s-liquid' && Math.abs(p.pos.x) > 0.1)).toEqual([0]); // boosters
+    expect(stageOf((p) => p.defId === 'engine-s-liquid' && Math.abs(p.pos.x) < 0.1)).toEqual([0, 2]); // core, upper
+    expect(stageOf((p) => p.defId === 'decoupler-radial')).toEqual([1]);
+    expect(stageOf((p) => p.defId === 'decoupler-s')).toEqual([2]);
+    const r = designReport(toBlueprint(d), CAT, HALDEN_SYSTEM);
+    expect(r.errors).toEqual([]);
+    expect(r.rows).toHaveLength(4);
+    expect(r.rows[0].sl.twr).toBeGreaterThan(1);
+  });
+
+  it('flies: each booster burns only its own tank, and the brackets drop them', () => {
+    const bp = toBlueprint(liquidBoosterRocket())!;
+    const world = createWorld(HALDEN_SYSTEM, CAT);
+    world.spawnOnPad(bp);
+    const v = () => world.state.vessels.find((x) => x.id === world.state.activeVesselId)!;
+    const fuel = (pred: (x: number) => boolean) =>
+      v().parts.filter((q) => q.defId === 'tank-s-2000' && pred(q.pos.x)).map((q) => q.resources.liquid ?? 0);
+    const side = (x: number) => Math.abs(x) > 0.1;
+    world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true, throttleSet: 1 });
+    for (let i = 0; i < 20 * 60; i++) world.step(PHYSICS_DT, NEUTRAL_INPUT);
+    const [l, r] = fuel(side);
+    expect(l).toBeLessThan(2000);
+    expect(l).toBeCloseTo(r, 6); // the two boosters drain together
+    const core = fuel((x) => !side(x));
+    expect(Math.min(...core)).toBeLessThan(2000); // the core engine is burning its own tank
+    expect(Math.max(...core)).toBe(2000); // the upper stage's tank is untouched
+    expect(v().pos.y).toBeGreaterThan(HALDEN_SYSTEM.bodies.brindle.radius + 100);
+    // Fire the brackets: the boosters leave as their own vessels.
+    const before = world.state.vessels.length;
+    const events = world.step(PHYSICS_DT, { ...NEUTRAL_INPUT, stage: true });
+    expect(events.filter((e) => e.type === 'vesselSplit')).toHaveLength(2);
+    expect(world.state.vessels.length).toBe(before + 2);
+    expect(v().parts.some((q) => q.defId === 'decoupler-radial' || (q.defId === 'tank-s-2000' && side(q.pos.x)))).toBe(false);
   });
 });
 

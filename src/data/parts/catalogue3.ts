@@ -51,7 +51,7 @@ const landerTank: PartDef = {
   dryMass: 60,
   size: { w: 1.2, h: 0.6 },
   attachNodes: stackNodes(0.6),
-  radialAttachable: false,
+  radialAttachable: true,
   acceptsRadial: true,
   resources: { liquid: 400 },
   crashTolerance: 9,

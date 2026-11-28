@@ -72,7 +72,7 @@ const tank: PartDef = {
   dryMass: 250,
   size: { w: 1.2, h: 2.0 },
   attachNodes: stackNodes(2.0),
-  radialAttachable: false,
+  radialAttachable: true,
   acceptsRadial: true,
   resources: { liquid: 2_000 },
   crashTolerance: 8,
