@@ -136,3 +136,8 @@ the active vessel, `step(n)`, `loadFixture(name)` and `goTo(scene)`.
 Version 0.6.0. Milestone 1 (pad to orbit) and Milestone 2 (the moons and beyond) are done.
 Milestone 3 (the Corporation: career mode) is built and awaiting its gate: a career played by
 hand from first launch to a Pip landing and return.
+
+## Licence
+
+[MIT](LICENSE). The voice clips in `public/voice/` were generated with
+[Kokoro TTS](https://github.com/hexgrad/kokoro) (Apache 2.0) and are covered by the same licence.
