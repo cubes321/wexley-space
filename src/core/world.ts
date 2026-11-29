@@ -9,6 +9,7 @@ import type {
   StateVector,
   VesselId,
   VesselState,
+  WarpToKind,
   World,
   WorldState,
   ManeuverNode,
@@ -34,6 +35,7 @@ import {
   nextRailsEvent,
   propagateRails,
   railsFloorAltitude,
+  railsFloorRadius,
   type RailsEvent,
 } from './flight/rails';
 import {
@@ -54,7 +56,12 @@ import {
   nodeBurnVector,
   nodeFrameOn,
   nodeTiming,
+  apoapsisRadius,
+  orbitPeriod,
+  periapsisRadius,
   stateToElements,
+  timeToApoapsis,
+  timeToPeriapsis,
   vesselPropulsion,
 } from './orbit';
 
@@ -96,6 +103,17 @@ import {
  *    node), dropping to 1x; the step ends there. Warp asked for again after that stops once more
  *    exactly at the burn start. From the burn start on, warp is the player's business.
  *
+ * Warp to (`ControlInput.warpTo`, kept as `state.warpTarget`): the request is resolved when it
+ * arrives (resolveWarpTo) into a time WARP_TO_LEAD seconds before the active vessel's next
+ * apoapsis or periapsis (the one after on an orbit that can go round, if the next is closer than
+ * that) or its first node's burn start. Refused under thrust.
+ * Each step the world then sets warp as high as it may (the same altitude, event and stop limits
+ * as above; physics warp while rails warp is blocked) and stops at 1x exactly at that time. The
+ * target ends there, at any other automatic stop (a node's, atmosphere entry, an SOI change while
+ * warping), on an SOI change, landing or crash, when the active vessel changes, and when the
+ * player warps, thrusts, turns or stages. While the vessel is force-integrated (coasting up
+ * through the air at physics warp) an apsis target is resolved again every step, as drag moves it.
+ *
  * Everything lives in `state` (plain JSON data): nothing derived is cached on the world, so a
  * state can be saved, loaded or swapped out between steps and give the same results.
  */
@@ -118,10 +136,25 @@ const MAX_WARP_INDEX = WARP_RATES.length - 1;
 /** Most physics time one step may integrate (s): the highest physics-warp tick. */
 const PHYSICS_CAP = WARP_RATES[MAX_PHYSICS_WARP_INDEX] * PHYSICS_DT;
 /** Prefix of `warpChanged.reason` when the player's request was refused (warp index unchanged). */
+export const WARP_REFUSED_PREFIX = 'refused: ';
+/** Warp to stops this long (s) before the apsis or burn start it was asked for. */
+export const WARP_TO_LEAD = 30;
+/** warpChanged reason when warp to changes the rate on its way (not worth a message). */
+export const WARP_TO_ADJUST = 'warp to';
+/** Prefix of the warpChanged reason when a warp to starts; the target's name follows. */
+export const WARP_TO_START_PREFIX = 'warp to: ';
+const WARP_TO_NAME: Record<WarpToKind, string> = {
+  apoapsis: 'apoapsis',
+  periapsis: 'periapsis',
+  node: 'the manoeuvre node burn',
+};
+/** warpChanged reason when a warp to arrives (warp back to 1x). */
+export function warpToArrivedReason(kind: WarpToKind): string {
+  return kind === 'node' ? `manoeuvre node: burn starts in ${WARP_TO_LEAD} s` : `${kind} in ${WARP_TO_LEAD} s`;
+}
 /** While the active vessel is in flight, switchVessel only reaches vessels this close (m). */
 export const SWITCH_RANGE = 2000;
 
-export const WARP_REFUSED_PREFIX = 'refused: ';
 /** Longest vessel name renameVessel keeps (characters). */
 export const VESSEL_NAME_MAX = 40;
 
@@ -183,9 +216,14 @@ class FlightWorld implements World {
     const active = this.active();
     this.updateNodeAttitudes();
     if (active) this.applyControls(active, input, rotate, dt, events);
+    const freshTarget = this.handleWarpTo(input, rotate, events);
+    this.refreshWarpTarget(events);
     this.requestWarp(input.warpStep, events);
-    const nodeStops = this.nodeWarpStops();
-    this.limitWarp(events, nodeStops.find((t) => t > s.ut) ?? null);
+    const stops = this.warpStops();
+    const firstStop = stops.find((t) => t.ut > s.ut)?.ut ?? null;
+    this.autoWarp(events, firstStop, freshTarget);
+    this.limitWarp(events, firstStop);
+    let ended = false;
 
     let physicsTime = 0;
     let eventsHandled = 0;
@@ -197,13 +235,13 @@ class FlightWorld implements World {
 
       let hit = eventsHandled < MAX_EVENTS_PER_STEP ? this.earliestRailsEvent(s.ut, t1) : null;
       if (hit) t1 = hit.ev.ut;
-      // Never warp past the point ahead of a node's burn, nor the burn start: stop there at 1x.
-      const stopIndex = nodeStops.findIndex((t) => t > s.ut);
-      const nodeStop = stopIndex >= 0 ? nodeStops[stopIndex] : null;
+      // Never warp past the point ahead of a node's burn, the burn start, or a warp-to target:
+      // stop there at 1x.
+      const nodeStop = stops.find((t) => t.ut > s.ut) ?? null;
       const nodeHit =
-        nodeStop !== null && s.warpIndex > 0 && nodeStop <= t1 && (!hit || nodeStop < hit.ev.ut);
+        nodeStop !== null && s.warpIndex > 0 && nodeStop.ut <= t1 && (!hit || nodeStop.ut < hit.ev.ut);
       if (nodeHit) {
-        t1 = nodeStop;
+        t1 = nodeStop.ut;
         hit = null;
       }
 
@@ -218,14 +256,18 @@ class FlightWorld implements World {
         stop = this.handleRailsEvent(hit.vessel, hit.ev, events);
       }
       if (nodeHit) {
-        this.setWarp(0, stopIndex === 0 ? NODE_WARP_REASON : NODE_BURN_REASON, events);
+        this.setWarp(0, nodeStop.reason, events);
         stop = true;
       }
       this.afterSegment(rotate, events);
-      if (stop) break;
+      if (stop) {
+        ended = true;
+        break;
+      }
       if (!hit && !nodeHit && h <= 0) break; // no progress possible (should not happen)
     }
     this.dropMissedNodes();
+    this.endWarpTarget(ended, events);
     // A vessel left in flight stops being one once it has landed or gone on rails.
     for (const v of s.vessels) if (v.leftInFlight && v.situation !== 'flight') delete v.leftInFlight;
 
@@ -343,8 +385,8 @@ class FlightWorld implements World {
     }
   }
 
-  /** Automatic warp drops at the start of a step. `nodeStop`: see nodeWarpStop. */
-  private limitWarp(events: SimEvent[], nodeStop: number | null): void {
+  /** Automatic warp drops at the start of a step. `stop`: the next time warp must stop at. */
+  private limitWarp(events: SimEvent[], stop: number | null): void {
     const s = this.state;
     if (s.warpIndex <= MAX_PHYSICS_WARP_INDEX) return;
     const blocker = this.railsWarpBlocker();
@@ -354,21 +396,127 @@ class FlightWorld implements World {
     }
     const active = this.active();
     if (!active || active.situation !== 'rails') return;
+    const cap = this.railsWarpCap(active, s.warpIndex, stop);
+    this.setWarp(cap.index, cap.reason, events);
+  }
+
+  /**
+   * The fastest rails warp index up to `want` that the active vessel's altitude, its next rails
+   * event and the next stop allow (never below RAILS_WARP_MIN), and why it is lower than `want`.
+   */
+  private railsWarpCap(active: VesselState, want: number, stop: number | null): { index: number; reason: string } {
+    const s = this.state;
     const body = this.body(active);
-    let idx = Math.min(s.warpIndex, maxWarpForAltitude(body, altitudeAt(body, active.pos)));
+    let idx = Math.min(want, maxWarpForAltitude(body, altitudeAt(body, active.pos)));
     let reason = 'altitude';
     const window = (rate: number) => WARP_LOOKAHEAD_TICKS * rate * PHYSICS_DT;
     const ev = nextRailsEvent(this.system, active, s.ut, s.ut + window(WARP_RATES[idx]));
     if (ev) {
       while (idx > RAILS_WARP_MIN && ev.ut - s.ut < window(WARP_RATES[idx])) idx--;
-      if (idx < s.warpIndex) reason = railsEventReason(this.system, active, ev);
+      if (idx < want) reason = railsEventReason(this.system, active, ev);
     }
-    if (nodeStop !== null && nodeStop > s.ut) {
+    if (stop !== null && stop > s.ut) {
       const before = idx;
-      while (idx > RAILS_WARP_MIN && nodeStop - s.ut < window(WARP_RATES[idx])) idx--;
-      if (idx < before && idx < s.warpIndex) reason = 'manoeuvre node ahead';
+      while (idx > RAILS_WARP_MIN && stop - s.ut < window(WARP_RATES[idx])) idx--;
+      if (idx < before && idx < want) reason = 'manoeuvre node ahead';
     }
-    this.setWarp(Math.max(idx, RAILS_WARP_MIN), reason, events);
+    return { index: Math.max(idx, RAILS_WARP_MIN), reason };
+  }
+
+  // --- Warp to -------------------------------------------------------------------------------------
+
+  /**
+   * Apply this step's warp-to request, and drop a target the player has taken over from (warp
+   * step, thrust, turn, staging) or that belongs to a vessel no longer active. Returns true when
+   * a new target was set this step.
+   */
+  private handleWarpTo(input: ControlInput, rotate: number, events: SimEvent[]): boolean {
+    const s = this.state;
+    const t = s.warpTarget;
+    const tookOver =
+      input.warpStep !== 0 || input.stage || rotate !== 0 || (input.throttleSet ?? 0) > 0 || input.throttleRate > 0;
+    if (t && (tookOver || t.vesselId !== s.activeVesselId)) delete s.warpTarget;
+    if (input.warpTo === undefined) return false;
+    if (input.warpTo === null) {
+      delete s.warpTarget;
+      this.setWarp(0, 'player', events);
+      return false;
+    }
+    const kind = input.warpTo;
+    const active = this.active();
+    const at = active ? resolveWarpTo(active, this.body(active), this.catalogue, s.ut, kind) : 'no active vessel';
+    if (!active || typeof at === 'string') {
+      events.push({ type: 'warpChanged', ut: s.ut, warpIndex: s.warpIndex, reason: WARP_REFUSED_PREFIX + at });
+      return false;
+    }
+    s.warpTarget = { kind, vesselId: active.id, ut: at };
+    return true;
+  }
+
+  /**
+   * While the target's vessel is force-integrated (coasting up through the air), drag moves its
+   * apsides: resolve an apsis target again each step, never rolling over to the next lap. One
+   * that is now under WARP_TO_LEAD away (or gone) arrives here and now.
+   */
+  private refreshWarpTarget(events: SimEvent[]): void {
+    const s = this.state;
+    const t = s.warpTarget;
+    const v = this.active();
+    if (!t || !v || t.kind === 'node' || v.situation !== 'flight') return;
+    const at = resolveWarpTo(v, this.body(v), this.catalogue, s.ut, t.kind, false);
+    if (typeof at === 'number') {
+      t.ut = at;
+      return;
+    }
+    delete s.warpTarget;
+    this.setWarp(0, at === 'under thrust' ? at : warpToArrivedReason(t.kind), events);
+  }
+
+  /**
+   * With a warp-to target, set warp as high as it may go this step (the limits limitWarp
+   * applies, so the two never disagree). A new target announces itself even at an unchanged rate.
+   */
+  private autoWarp(events: SimEvent[], stop: number | null, fresh: boolean): void {
+    const s = this.state;
+    const t = s.warpTarget;
+    const active = this.active();
+    if (!t || !active) return;
+    if (active.situation === 'flight') {
+      const body = this.body(active);
+      if (canEnterRails(active, body, this.catalogue, { rotate: 0, checkAttitude: false })) {
+        enterRails(active, body, s.ut, events);
+      }
+    }
+    let want = MAX_WARP_INDEX;
+    if (this.railsWarpBlocker()) want = MAX_PHYSICS_WARP_INDEX;
+    else if (active.situation === 'rails') want = this.railsWarpCap(active, want, stop).index;
+    if (fresh) {
+      s.warpIndex = want;
+      events.push({ type: 'warpChanged', ut: s.ut, warpIndex: want, reason: WARP_TO_START_PREFIX + WARP_TO_NAME[t.kind] });
+    } else {
+      this.setWarp(want, WARP_TO_ADJUST, events);
+    }
+  }
+
+  /** Where warp must stop this step, earliest first: the node's stops and the warp-to target. */
+  private warpStops(): { ut: number; reason: string }[] {
+    const stops = this.nodeWarpStops().map((ut, i) => ({ ut, reason: i === 0 ? NODE_WARP_REASON : NODE_BURN_REASON }));
+    const t = this.state.warpTarget;
+    if (t) stops.push({ ut: t.ut, reason: warpToArrivedReason(t.kind) });
+    return stops.sort((a, b) => a.ut - b.ut);
+  }
+
+  /** End the warp-to target after a stop, or when its vessel changed SOI, landed, crashed or went. */
+  private endWarpTarget(stopped: boolean, events: SimEvent[]): void {
+    const s = this.state;
+    const t = s.warpTarget;
+    if (!t) return;
+    const lapsed = events.some(
+      (e) =>
+        (e.type === 'soiChanged' || e.type === 'landed' || e.type === 'crashed' || e.type === 'vesselRemoved') &&
+        e.vesselId === t.vesselId,
+    );
+    if (stopped || lapsed || t.ut <= s.ut || s.activeVesselId !== t.vesselId) delete s.warpTarget;
   }
 
   // --- Manoeuvre nodes ------------------------------------------------------------------------------
@@ -586,6 +734,7 @@ class FlightWorld implements World {
     delete target.leftInFlight;
     s.activeVesselId = vesselId;
     s.warpIndex = 0;
+    delete s.warpTarget;
     return true;
   }
 
@@ -602,7 +751,10 @@ class FlightWorld implements World {
     if (!s.vessels.some((v) => v.id === vesselId)) return null;
     const wasActive = s.activeVesselId === vesselId;
     this.removeVessels(new Set([vesselId]));
-    if (wasActive) s.warpIndex = 0;
+    if (wasActive) {
+      s.warpIndex = 0;
+      delete s.warpTarget;
+    }
     return { type: 'vesselRemoved', ut: s.ut, vesselId, reason };
   }
 
@@ -612,6 +764,7 @@ class FlightWorld implements World {
     if (v) v.throttle = 0;
     s.activeVesselId = null;
     s.warpIndex = 0;
+    delete s.warpTarget;
   }
 
   spawnOnPad(blueprint: Blueprint): VesselId {
@@ -624,6 +777,7 @@ class FlightWorld implements World {
     s.vessels.push(vessel);
     s.activeVesselId = id;
     s.warpIndex = 0;
+    delete s.warpTarget;
     return id;
   }
 }
@@ -635,6 +789,45 @@ export function createWorld(
   state: WorldState = emptyWorldState(),
 ): World {
   return new FlightWorld(system, catalogue, state);
+}
+
+/**
+ * When a warp to `kind` would stop (UT, s) for this vessel at `ut`, or why it cannot (the refusal
+ * reason, without WARP_REFUSED_PREFIX). The world uses it for ControlInput.warpTo and the HUD for
+ * its buttons, so the two agree:
+ * - not under thrust (the apsis would move), not landed (apsides only);
+ * - 'node': WARP_TO_LEAD before the first node's burn start, which must be further off than that;
+ * - an apsis closer than WARP_TO_LEAD means the one after it, but only on an orbit that can go
+ *   round once more (periapsis above the rails floor, apoapsis inside the sphere of influence);
+ *   otherwise (or without `nextLap`) it is refused.
+ */
+export function resolveWarpTo(
+  v: VesselState,
+  body: BodyDef,
+  catalogue: PartCatalogue,
+  ut: number,
+  kind: WarpToKind,
+  nextLap = true,
+): number | string {
+  if (isThrusting(v, body, catalogue)) return 'under thrust';
+  if (kind === 'node') {
+    const node = v.nodes?.[0];
+    if (!node) return 'no manoeuvre node';
+    const at = nodeTiming(node, vesselPropulsion(v, catalogue)).burnStartUt - WARP_TO_LEAD;
+    return at > ut ? at : `burn starts in under ${WARP_TO_LEAD} s`;
+  }
+  if (v.situation === 'landed') return 'landed';
+  const el = v.situation === 'rails' && v.orbit ? v.orbit : stateToElements({ pos: v.pos, vel: v.vel }, body.mu, ut);
+  const bound = el.a > 0 && el.e < 1;
+  if (kind === 'apoapsis' && !bound) return 'no apoapsis on an escape trajectory';
+  let t = kind === 'apoapsis' ? timeToApoapsis(el, body.mu, ut) : timeToPeriapsis(el, body.mu, ut);
+  if (!Number.isFinite(t) || t < 0) return `${kind} already passed`;
+  if (t <= WARP_TO_LEAD) {
+    const lap = bound && periapsisRadius(el) > railsFloorRadius(body) && apoapsisRadius(el) < body.soiRadius;
+    if (!lap || !nextLap) return `${kind} in under ${WARP_TO_LEAD} s`;
+    t += orbitPeriod(el, body.mu);
+  }
+  return ut + t - WARP_TO_LEAD;
 }
 
 /** Can this vessel be recovered: landed on the home world (the launch site's body)? */
@@ -653,6 +846,7 @@ export function recoverVessel(world: World, vesselId: VesselId): boolean {
   s.vessels = s.vessels.filter((x) => x.id !== vesselId);
   if (s.activeVesselId === vesselId) s.activeVesselId = null;
   if (s.warpIndex > 0) s.warpIndex = 0;
+  delete s.warpTarget;
   return true;
 }
 

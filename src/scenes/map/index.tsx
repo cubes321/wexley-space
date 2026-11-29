@@ -40,6 +40,7 @@ import { warpMessage } from '../../ui/hud/events';
 import { formatDistance, formatSpeed } from '../../ui/hud/format';
 import { formatDuration } from '../../ui/map/format';
 import { computeMapInfo, computeNodePanel, type MapInfo, type NodePanelData } from '../../ui/map/mapData';
+import { type WarpToOffer, warpToOffer } from '../../ui/hud/hudData';
 import { type FocusItem, MapUI, type MapTooltip, type MapUiModel } from '../../ui/map/MapUI';
 
 /**
@@ -358,6 +359,8 @@ export function createScene(): Scene {
     canPlan: signal(false),
     event: signal<{ text: string; seq: number } | null>(null),
     nodeActions,
+    warpTo: signal<WarpToOffer | null>(null),
+    onWarpTo: (kind) => ctx.input.queueWarpTo(kind),
   };
 
   // --- Camera and focus ----------------------------------------------------------------------------
@@ -492,6 +495,7 @@ export function createScene(): Scene {
     model.info.value = computeMapInfo(state, ctx.system, prediction?.plan.current ?? null);
     model.node.value = computeNodePanel(state, ctx.system, ctx.catalogue, prediction?.plan ?? null, selectedId, closest);
     model.canPlan.value = canPlan(v);
+    model.warpTo.value = warpToOffer(state, ctx.system, ctx.catalogue);
     const items = focusList(ctx.system, state.vessels, state.activeVesselId);
     const key = items.map((it) => `${it.key}/${it.colour}/${it.sub ?? ''}`).join('|');
     if (key !== focusListKey) {
@@ -646,7 +650,9 @@ export function createScene(): Scene {
       offs.push(ctx.input.on('escape', () => ctx.scenes.goTo('flight')));
       offs.push(
         ctx.onSimEvent((e) => {
-          if (e.type === 'warpChanged' && e.reason !== 'player') say(warpMessage(e.warpIndex, e.reason));
+          if (e.type !== 'warpChanged' || e.reason === 'player') return;
+          const text = warpMessage(e.warpIndex, e.reason);
+          if (text) say(text);
         }),
       );
 

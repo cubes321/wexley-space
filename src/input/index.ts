@@ -1,4 +1,4 @@
-import type { ControlInput } from '../core/types';
+import type { ControlInput, WarpToKind } from '../core/types';
 import { NEUTRAL_INPUT } from '../core/types';
 
 /**
@@ -30,6 +30,8 @@ export class InputManager {
   private wheel = 0;
   /** Warp steps requested by on-screen buttons, delivered with the next sample. */
   private queuedWarp = 0;
+  /** A warp-to request from an on-screen button (null cancels), delivered with the next sample. */
+  private queuedWarpTo: WarpToKind | null | undefined = undefined;
   private listeners = new Map<UiAction, Set<() => void>>();
   private cleanup: (() => void)[] = [];
 
@@ -86,6 +88,10 @@ export class InputManager {
       sasMode: null,
       warpStep: this.takeWarp(edge('Period') ? 1 : edge('Comma') ? -1 : 0),
     };
+    if (this.queuedWarpTo !== undefined) {
+      input.warpTo = this.queuedWarpTo;
+      this.queuedWarpTo = undefined;
+    }
     this.edges.clear();
     return input;
   }
@@ -105,6 +111,11 @@ export class InputManager {
     this.queuedWarp += step;
   }
 
+  /** Ask to warp to just before the next apoapsis, periapsis or node burn (null: stop warping to it). */
+  queueWarpTo(kind: WarpToKind | null): void {
+    this.queuedWarpTo = kind;
+  }
+
   /** The key's warp step plus one queued step (the world takes one step per tick). */
   private takeWarp(keyStep: -1 | 0 | 1): -1 | 0 | 1 {
     if (keyStep !== 0) return keyStep;
@@ -121,6 +132,7 @@ export class InputManager {
   drain(): void {
     this.edges.clear();
     this.queuedWarp = 0;
+    this.queuedWarpTo = undefined;
   }
 
   /** Accumulated wheel movement since the last call (positive = scroll down = zoom out). */

@@ -12,7 +12,7 @@ import { MAX_PHYSICS_WARP_INDEX, PHYSICS_DT, WARP_RATES } from '../core/types';
 
 /** Drop edge-triggered fields so a held frame of input can be reused for extra steps. */
 function withoutEdges(input: ControlInput): ControlInput {
-  return { ...input, throttleSet: null, stage: false, sasCycle: false, sasMode: null, warpStep: 0 };
+  return { ...input, throttleSet: null, stage: false, sasCycle: false, sasMode: null, warpStep: 0, warpTo: undefined };
 }
 
 export class SimLoop {

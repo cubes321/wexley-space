@@ -222,7 +222,7 @@ async function boot(): Promise<void> {
     if (autopilot.pilot.phase === 'orbit' && autopilot.mode === 'ascend') autopilot = null;
     else if (autopilot.pilot.phase === 'landed' || autopilot.pilot.phase === 'lost') autopilot = null;
     // Warp and SAS keys stay with the player.
-    return { ...ap, warpStep: kb.warpStep };
+    return { ...ap, warpStep: kb.warpStep, warpTo: kb.warpTo };
   };
 
   // --- Debug handle ----------------------------------------------------------------------------

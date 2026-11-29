@@ -9,15 +9,19 @@ import type {
   Situation,
   StarSystem,
   VesselState,
+  WarpToKind,
   WorldState,
 } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
 import { aeroLoads } from '../../core/flight/aerothermal';
 import { fuelSourceIds, getPartDef, vesselMassProps } from '../../core/vessel/massProps';
+import { resolveWarpTo } from '../../core/world';
 import {
+  apoapsisRadius,
   nodeBurnVector,
   nodeBurnVectorAhead,
   nodeTiming,
+  periapsisRadius,
   predictPatches,
   stateToElements,
   timeToApoapsis,
@@ -92,6 +96,8 @@ export interface HudData {
   /** Highest warp index there is (for the on-screen warp buttons). */
   maxWarpIndex: number;
   warpIndex: number;
+  /** Which warp-to buttons work now, and which one is warping. */
+  warpTo: WarpToOffer;
 }
 
 export type NextEventKind = 'apoapsis' | 'periapsis' | 'node' | 'encounter' | 'escape' | 'atmosphere' | 'impact';
@@ -268,7 +274,44 @@ export function computeHud(state: WorldState, system: StarSystem, catalogue: Par
     skinTemp: loads.skinTemp,
     maxWarpIndex: WARP_RATES.length - 1,
     warpIndex: state.warpIndex,
+    warpTo: warpToOffer(state, system, catalogue),
   };
+}
+
+/** The warp-to buttons (ControlInput.warpTo): which can be pressed, and which one is warping now. */
+export interface WarpToOffer {
+  apoapsis: boolean;
+  periapsis: boolean;
+  node: boolean;
+  /** The target being warped to, if any. */
+  active: WarpToKind | null;
+}
+
+/**
+ * Which warp-to targets the active vessel has: what the world would accept (resolveWarpTo),
+ * less the apsides that would surprise: those of a (near) round orbit, an apoapsis outside the
+ * sphere of influence, and a periapsis below the ground.
+ */
+export function warpToOffer(state: WorldState, system: StarSystem, catalogue: PartCatalogue): WarpToOffer {
+  const v = activeVessel(state);
+  const t = state.warpTarget;
+  const offer: WarpToOffer = {
+    apoapsis: false,
+    periapsis: false,
+    node: false,
+    active: v && t && t.vesselId === v.id ? t.kind : null,
+  };
+  const body = v ? system.bodies[v.parentBodyId] : undefined;
+  if (!v || !body) return offer;
+  const ok = (kind: WarpToKind) => typeof resolveWarpTo(v, body, catalogue, state.ut, kind) === 'number';
+  offer.node = ok('node');
+  if (v.situation === 'landed') return offer;
+  const el = v.situation === 'rails' && v.orbit ? v.orbit : stateToElements({ pos: v.pos, vel: v.vel }, body.mu, state.ut);
+  if (el.e < ROUND_ORBIT_E) return offer;
+  const bound = el.a > 0 && el.e < 1;
+  offer.apoapsis = bound && apoapsisRadius(el) < body.soiRadius && ok('apoapsis');
+  offer.periapsis = periapsisRadius(el) > body.radius && ok('periapsis');
+  return offer;
 }
 
 /** Stages still to fire, last-to-fire first (the next stage is at the bottom). */

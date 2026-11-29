@@ -67,6 +67,7 @@ export function createScene(): Scene {
     data: signal<HudData | null>(null),
     dial: signal<DialData | null>(null),
     event: signal<HudEvent | null>(null),
+    onWarpTo: (kind) => ctx.input.queueWarpTo(kind),
   };
   let fx: FlightFx;
   let audio: FlightAudio;

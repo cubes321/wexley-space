@@ -265,6 +265,13 @@ describe('Flight Training controls', () => {
   it('[Space] is untouched when the next stage has no parachute', () => {
     expect(trainingControls(step, { ...facts, airSpeed: 2_000, chuteSafeSpeed: Infinity }, input).stage).toBe(true);
   });
+
+  it('a warp to is dropped on the steps that want 1x, and passed on elsewhere', () => {
+    const stopping = LESSONS.flatMap((l) => l.steps).find((st) => st.stopWarp)!;
+    const ask = { ...NEUTRAL_INPUT, warpTo: 'apoapsis' as const };
+    expect(trainingControls(stopping, { ...facts, airSpeed: 0 }, ask).warpTo).toBeUndefined();
+    expect(trainingControls(step, { ...facts, airSpeed: 0 }, ask).warpTo).toBe('apoapsis');
+  });
 });
 
 describe('Flight Training voice lines', () => {

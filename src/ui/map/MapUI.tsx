@@ -1,7 +1,9 @@
 import type { Signal } from '@preact/signals';
 import { formatDistance, formatSpeed, formatWarp } from '../hud/format';
 import { HUD_CSS } from '../hud/style';
-import { WarpButton } from '../hud/Hud';
+import { WarpButton, WarpToButton } from '../hud/Hud';
+import type { WarpToOffer } from '../hud/hudData';
+import type { WarpToKind } from '../../core/types';
 import { formatDuration, formatEccentricity, formatUt } from './format';
 import type { MapInfo, NodePanelData } from './mapData';
 import { MAP_CSS } from './style';
@@ -46,6 +48,9 @@ export interface MapUiModel {
   /** A one-line message (warp drops and the like), restarted by `seq`. */
   event: Signal<{ text: string; seq: number } | null>;
   nodeActions: NodeActions;
+  /** The warp-to buttons' state, and what pressing one asks for (null stops). */
+  warpTo: Signal<WarpToOffer | null>;
+  onWarpTo(kind: WarpToKind | null): void;
 }
 
 /** What the node panel can ask of the scene; all changes go through world.setManeuverNodes. */
@@ -101,11 +106,14 @@ function TopBar({ model }: { model: MapUiModel }) {
   );
 }
 
-function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Row({ label, value, strong, action }: { label: string; value: string; strong?: boolean; action?: preact.ComponentChildren }) {
   return (
     <div class={`wx-row ${strong ? 'wx-strong' : ''}`}>
       <span class="wx-label">{label}</span>
-      <span class="wx-value">{value}</span>
+      <span class="wx-value">
+        {value}
+        {action}
+      </span>
     </div>
   );
 }
@@ -132,9 +140,17 @@ function InfoPanel({ model }: { model: MapUiModel }) {
         <>
           <div class="wx-sep" />
           <Row label="Apoapsis" value={d.hyperbolic ? 'escape' : formatDistance(d.apAltitude)} strong />
-          <Row label="  time to Ap" value={formatDuration(d.timeToAp)} />
+          <Row
+            label="  time to Ap"
+            value={formatDuration(d.timeToAp)}
+            action={<WarpToButton kind="apoapsis" offer={model.warpTo.value} onWarpTo={model.onWarpTo} />}
+          />
           <Row label="Periapsis" value={formatDistance(d.peAltitude)} strong />
-          <Row label="  time to Pe" value={formatDuration(d.timeToPe)} />
+          <Row
+            label="  time to Pe"
+            value={formatDuration(d.timeToPe)}
+            action={<WarpToButton kind="periapsis" offer={model.warpTo.value} onWarpTo={model.onWarpTo} />}
+          />
           <div class="wx-sep" />
           <Row label="Period" value={d.hyperbolic ? 'open' : formatDuration(d.period)} />
           <Row label="Eccentricity" value={formatEccentricity(d.eccentricity)} />
@@ -265,7 +281,12 @@ function NodePanel({ model }: { model: MapUiModel }) {
       </div>
       <div class="wx-sep" />
       <Row label="Burn time" value={n.burnTime === null ? 'no engine lit' : formatDuration(n.burnTime)} />
-      <Row label="Start burn in" value={n.startBurnIn > 0 ? formatDuration(n.startBurnIn) : 'now'} strong={n.startBurnIn <= 0} />
+      <Row
+        label="Start burn in"
+        value={n.startBurnIn > 0 ? formatDuration(n.startBurnIn) : 'now'}
+        strong={n.startBurnIn <= 0}
+        action={n.number === 1 && n.startBurnIn > 0 ? <WarpToButton kind="node" offer={model.warpTo.value} onWarpTo={model.onWarpTo} /> : undefined}
+      />
       <div class="wx-sep" />
       {n.unreachable || !r ? (
         <div class="wx-note">This node cannot be reached on the current plan.</div>

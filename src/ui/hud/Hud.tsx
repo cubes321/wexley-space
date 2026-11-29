@@ -1,5 +1,6 @@
 import type { Signal } from '@preact/signals';
-import type { PartCategory } from '../../core/types';
+import type { PartCategory, WarpToKind } from '../../core/types';
+import { WARP_TO_LEAD } from '../../core/world';
 import {
   formatDistance,
   formatMass,
@@ -8,7 +9,7 @@ import {
   formatVerticalSpeed,
   formatWarp,
 } from './format';
-import type { DialData, HudData, HudNode } from './hudData';
+import type { DialData, HudData, HudNode, WarpToOffer } from './hudData';
 import { formatDuration } from '../map/format';
 import { HUD_CSS } from './style';
 
@@ -28,6 +29,8 @@ export interface HudModel {
   data: Signal<HudData | null>;
   dial: Signal<DialData | null>;
   event: Signal<HudEvent | null>;
+  /** Warp to just before the next apoapsis, periapsis or node burn; null stops. */
+  onWarpTo?: (kind: WarpToKind | null) => void;
 }
 
 export function Hud({ model }: { model: HudModel }) {
@@ -75,11 +78,14 @@ function situationLabel(s: HudData['situation']): string {
   return s === 'landed' ? 'Landed' : s === 'flight' ? 'In flight' : 'Coasting';
 }
 
-function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Row({ label, value, strong, action }: { label: string; value: string; strong?: boolean; action?: preact.ComponentChildren }) {
   return (
     <div class={`wx-row ${strong ? 'wx-strong' : ''}`}>
       <span class="wx-label">{label}</span>
-      <span class="wx-value">{value}</span>
+      <span class="wx-value">
+        {value}
+        {action}
+      </span>
     </div>
   );
 }
@@ -96,8 +102,8 @@ function Telemetry({ model }: { model: HudModel }) {
       <Row label="Surface speed" value={formatSpeed(d.surfaceSpeed)} strong={d.velocityFrame === 'surface'} />
       <Row label="Orbital speed" value={formatSpeed(d.orbitalSpeed)} strong={d.velocityFrame === 'orbit'} />
       <div class="wx-sep" />
-      <Row label="Apoapsis" value={formatDistance(d.apoapsis)} />
-      <Row label="Periapsis" value={formatDistance(d.periapsis)} />
+      <Row label="Apoapsis" value={formatDistance(d.apoapsis)} action={<WarpToButton kind="apoapsis" offer={d.warpTo} onWarpTo={model.onWarpTo} />} />
+      <Row label="Periapsis" value={formatDistance(d.periapsis)} action={<WarpToButton kind="periapsis" offer={d.warpTo} onWarpTo={model.onWarpTo} />} />
       <Row label={d.next ? `${d.next.label} in` : 'Next event'} value={d.next ? formatDuration(d.next.timeTo) : '—'} strong={!!d.next && d.next.timeTo < 30} />
       <Row label="Mass" value={formatMass(d.mass)} />
       <div class="wx-sep" />
@@ -139,6 +145,59 @@ export function WarpButton(props: { code: 'Comma' | 'Period'; label: string; tit
       }}
     >
       {props.label}
+    </button>
+  );
+}
+
+const WARP_TO_TARGET: Record<WarpToKind, string> = {
+  apoapsis: 'apoapsis',
+  periapsis: 'periapsis',
+  node: 'the burn start',
+};
+
+/**
+ * A small "»" after a readout: warp until WARP_TO_LEAD seconds before that apsis or burn start.
+ * While that warp runs it shows "■" and stops it. Shared with the map. Hidden without a handler.
+ */
+export function WarpToButton(props: { kind: WarpToKind; offer: WarpToOffer | null; onWarpTo?: (kind: WarpToKind | null) => void }) {
+  const { kind, offer, onWarpTo } = props;
+  if (!onWarpTo) return null;
+  const on = offer?.active === kind;
+  const enabled = on || !!offer?.[kind];
+  const title = on
+    ? 'Stop warping (back to 1×)'
+    : enabled
+      ? `Warp to ${WARP_TO_LEAD} s before ${WARP_TO_TARGET[kind]}`
+      : `Warp to ${WARP_TO_TARGET[kind]}: not available`;
+  return (
+    <button
+      type="button"
+      class={`wx-warpto ${on ? 'wx-warpto-on' : ''}`}
+      title={title}
+      aria-label={title}
+      disabled={!enabled}
+      onClick={(e) => {
+        onWarpTo(on ? null : kind);
+        // Keep keyboard focus off the button, or Space (stage) would press it again.
+        (e.currentTarget as HTMLButtonElement).blur();
+      }}
+      style={{
+        pointerEvents: 'auto',
+        cursor: enabled ? 'pointer' : 'default',
+        opacity: enabled ? 1 : 0.3,
+        background: 'transparent',
+        color: 'inherit',
+        border: '1px solid currentColor',
+        borderRadius: '3px',
+        font: 'inherit',
+        fontSize: '0.85em',
+        lineHeight: 1,
+        padding: '1px 4px',
+        marginLeft: '6px',
+        verticalAlign: 'middle',
+      }}
+    >
+      {on ? '■' : '»'}
     </button>
   );
 }
@@ -244,13 +303,13 @@ function Instruments({ model }: { model: HudModel }) {
           </span>
         </div>
       </div>
-      {d.node && <NodeReadout node={d.node} />}
+      {d.node && <NodeReadout node={d.node} warp={<WarpToButton kind="node" offer={d.warpTo} onWarpTo={model.onWarpTo} />} />}
     </div>
   );
 }
 
 /** The next manoeuvre node: what is left to burn and when to start. */
-function NodeReadout({ node }: { node: HudNode }) {
+function NodeReadout({ node, warp }: { node: HudNode; warp?: preact.ComponentChildren }) {
   const startIn = node.timeToBurnStart;
   const burning = startIn <= 0;
   return (
@@ -261,6 +320,7 @@ function NodeReadout({ node }: { node: HudNode }) {
         label={burning ? 'Burn' : 'Burn starts in'}
         value={burning ? (node.timeToNode < -(node.burnTime ?? 0) ? 'overdue' : 'now') : formatDuration(startIn)}
         strong={burning}
+        action={burning ? undefined : warp}
       />
       <Row label="Burn time" value={node.burnTime === null ? 'no engine' : formatDuration(node.burnTime)} />
       <Row label={node.timeToNode >= 0 ? 'Node in' : 'Node passed'} value={formatDuration(Math.abs(node.timeToNode))} />

@@ -1,6 +1,6 @@
 import { railsFloorAltitude } from '../core/flight/rails';
 import type { BodyDef, PartCatalogue, SasMode, SimEvent, VesselState, WorldState } from '../core/types';
-import { WARP_REFUSED_PREFIX } from '../core/world';
+import { WARP_REFUSED_PREFIX, WARP_TO_ADJUST, WARP_TO_START_PREFIX } from '../core/world';
 import { engineBurning } from '../ui/hud/events';
 import { apsides } from '../ui/hud/hudData';
 
@@ -128,7 +128,7 @@ export function cueForEvent(e: SimEvent, mine: boolean, state: WorldState): Voic
     case 'crashed':
       return mine ? 'crash' : null;
     case 'warpChanged':
-      if (QUIET_WARP_REASONS.has(e.reason)) return null;
+      if (QUIET_WARP_REASONS.has(e.reason) || e.reason === WARP_TO_ADJUST || e.reason.startsWith(WARP_TO_START_PREFIX)) return null;
       if (e.reason.startsWith(WARP_REFUSED_PREFIX)) return 'warp-refused';
       // NODE_WARP_REASON, NODE_BURN_REASON and the rails-warp 'manoeuvre node ahead'.
       if (e.reason.startsWith('manoeuvre node')) return 'warp-node';

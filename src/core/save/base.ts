@@ -84,7 +84,16 @@ export function validateWorld(w: unknown, check?: SaveCheck): WorldState {
   if (w.activeVesselId !== null && !ids.has(w.activeVesselId as string)) {
     throw new SaveError('Save game names an active vessel that does not exist.');
   }
-  return cloneState(w as unknown as WorldState);
+  const out = cloneState(w as unknown as WorldState);
+  const t: unknown = out.warpTarget;
+  const goodTarget =
+    isObject(t) &&
+    finite(t.ut) &&
+    typeof t.vesselId === 'string' &&
+    t.vesselId === out.activeVesselId &&
+    (t.kind === 'apoapsis' || t.kind === 'periapsis' || t.kind === 'node');
+  if (t !== undefined && !goodTarget) delete out.warpTarget;
+  return out;
 }
 
 /** Check a parsed version-1 save and return a fresh copy of its world state. Throws SaveError if invalid. */

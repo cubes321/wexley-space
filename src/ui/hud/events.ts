@@ -1,6 +1,6 @@
 import type { PartCatalogue, SimEvent, StarSystem, WorldState } from '../../core/types';
 import { WARP_RATES } from '../../core/types';
-import { WARP_REFUSED_PREFIX } from '../../core/world';
+import { WARP_REFUSED_PREFIX, WARP_TO_ADJUST, WARP_TO_LEAD, WARP_TO_START_PREFIX } from '../../core/world';
 
 /** Is any engine on this vessel producing thrust (as the sim last set `PartState.burning`)? */
 export function engineBurning(state: WorldState, vesselId: string): boolean {
@@ -55,11 +55,16 @@ export function eventMessage(
 
 /**
  * Wording for a warp change: the player's own request, a refused request (the rate is "held",
- * it did not change), or an automatic drop with its reason.
+ * it did not change), the start of a warp to, or an automatic drop with its reason. Null for a
+ * warp to changing its rate on the way (it would be a new line every few frames).
  */
-export function warpMessage(warpIndex: number, reason: string): string {
+export function warpMessage(warpIndex: number, reason: string): string | null {
   const rate = WARP_RATES[warpIndex] ?? 1;
   if (reason === 'player') return `Time warp ${rate}×`;
+  if (reason === WARP_TO_ADJUST) return null;
+  if (reason.startsWith(WARP_TO_START_PREFIX)) {
+    return `Warping to ${reason.slice(WARP_TO_START_PREFIX.length)}. Arrival ${WARP_TO_LEAD} s ahead of schedule.`;
+  }
   if (reason.startsWith(WARP_REFUSED_PREFIX)) return `Time warp held at ${rate}×: ${reason.slice(WARP_REFUSED_PREFIX.length)}`;
   return `Time warp reduced to ${rate}×: ${reason}`;
 }

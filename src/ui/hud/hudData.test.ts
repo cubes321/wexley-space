@@ -4,10 +4,11 @@ import { createWorld } from '../../core/world';
 import { NEUTRAL_INPUT, PHYSICS_DT, type SimEvent } from '../../core/types';
 import { PART_CATALOGUE } from '../../data/parts';
 import { HALDEN_SYSTEM } from '../../data/system';
-import { NODE_WARP_REASON, WARP_REFUSED_PREFIX } from '../../core/world';
+import { NODE_WARP_REASON, WARP_REFUSED_PREFIX, WARP_TO_ADJUST, WARP_TO_START_PREFIX, warpToArrivedReason } from '../../core/world';
+import { stateToElements } from '../../core/orbit';
 import { eventMessage, warpMessage } from './events';
 import { formatDistance, formatMissionClock, formatSpeed, formatVerticalSpeed } from './format';
-import { apsides, computeHud, dialData } from './hudData';
+import { apsides, computeHud, dialData, warpToOffer } from './hudData';
 
 const sys = HALDEN_SYSTEM;
 const cat = PART_CATALOGUE;
@@ -217,5 +218,30 @@ describe('the next event along the path', () => {
     const n = next(loadFixture('transfer', sys, cat))!;
     expect(['encounter', 'apoapsis']).toContain(n.kind);
     if (n.kind === 'encounter') expect(n.label).toBe('Pip encounter');
+  });
+});
+
+describe('warp to', () => {
+  it('offers the apsides only on a clearly elliptic orbit, and the node only ahead of its burn', () => {
+    const round = loadFixture('orbit', sys, cat);
+    expect(warpToOffer(round, sys, cat)).toEqual({ apoapsis: false, periapsis: false, node: false, active: null });
+    const pad = loadFixture('pad', sys, cat);
+    expect(warpToOffer(pad, sys, cat)).toMatchObject({ apoapsis: false, periapsis: false });
+
+    const w = createWorld(sys, cat, loadFixture('orbit', sys, cat));
+    const v = w.state.vessels[0];
+    v.vel = { x: v.vel.x * 1.08, y: v.vel.y * 1.08 };
+    v.orbit = stateToElements({ pos: v.pos, vel: v.vel }, brindle.mu, w.state.ut);
+    w.setManeuverNodes(v.id, [{ id: 'n', ut: w.state.ut + 20, prograde: 10, radial: 0 }]);
+    expect(warpToOffer(w.state, sys, cat)).toEqual({ apoapsis: true, periapsis: true, node: false, active: null });
+    w.setManeuverNodes(v.id, [{ id: 'n', ut: w.state.ut + 600, prograde: 10, radial: 0 }]);
+    w.step(PHYSICS_DT, { ...NEUTRAL_INPUT, warpTo: 'node' });
+    expect(warpToOffer(w.state, sys, cat)).toMatchObject({ node: true, active: 'node' });
+  });
+
+  it('announces the start, keeps quiet on the way, and words the arrival as a drop', () => {
+    expect(warpMessage(9, `${WARP_TO_START_PREFIX}apoapsis`)).toBe('Warping to apoapsis. Arrival 30 s ahead of schedule.');
+    expect(warpMessage(7, WARP_TO_ADJUST)).toBeNull();
+    expect(warpMessage(0, warpToArrivedReason('periapsis'))).toBe('Time warp reduced to 1×: periapsis in 30 s');
   });
 });

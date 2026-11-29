@@ -739,6 +739,7 @@ const LIMITED = new Set(['kick', 'settle', 'prograde']);
 export function trainingControls(step: TrainingStep, c: ControlFacts, input: ControlInput): ControlInput {
   let out = input;
   if (step.stopWarp && c.warpIndex > 0) out = { ...out, warpStep: -1 };
+  if (step.stopWarp && out.warpTo) out = { ...out, warpTo: undefined };
   if (LIMITED.has(step.id) && c.sasMode !== 'prograde' && out.rotate > 0 && c.nose >= LEAN_LIMIT) out = { ...out, rotate: 0 };
   if (out.stage && c.airSpeed >= c.chuteSafeSpeed * CHUTE_FRACTION) out = { ...out, stage: false };
   return out;

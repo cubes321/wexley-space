@@ -403,6 +403,23 @@ export interface WorldState {
   warpIndex: number;
   /** Monotonic counter used to mint vessel ids deterministically. */
   nextVesselSeq: number;
+  /**
+   * Warp-to in progress (ControlInput.warpTo): the world raises warp as far as it may and stops
+   * at 1x exactly at `ut`. Absent when there is none. Cleared by any player warp step or manual
+   * control, by any other automatic stop, an SOI change, or a change of active vessel.
+   */
+  warpTarget?: WarpTarget;
+}
+
+/** What ControlInput.warpTo can aim at: WARP_TO_LEAD seconds before it (see src/core/world.ts). */
+export type WarpToKind = 'apoapsis' | 'periapsis' | 'node';
+
+export interface WarpTarget {
+  kind: WarpToKind;
+  /** The vessel the target belongs to (it lapses if another vessel becomes active). */
+  vesselId: VesselId;
+  /** Universal time to stop at (s). */
+  ut: number;
 }
 
 /** Time-warp multipliers. Indices 0..3 are "physics warp" (more steps); the rest need rails. */
@@ -434,6 +451,12 @@ export interface ControlInput {
   sasMode: SasMode | null;
   /** Edge-triggered: change the warp index by this much (clamped by the world). */
   warpStep: -1 | 0 | 1;
+  /**
+   * Edge-triggered, optional: warp to WARP_TO_LEAD seconds before the active vessel's next
+   * apoapsis, periapsis or manoeuvre-node burn start (resolved by the world when it arrives).
+   * `null` cancels a warp-to in progress and returns to 1x. Absent: no request.
+   */
+  warpTo?: WarpToKind | null;
 }
 
 /** Throttle change per second when the throttle keys are held. */
