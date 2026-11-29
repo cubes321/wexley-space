@@ -60,6 +60,44 @@ export const SUPPORT_SLOP = 0.05;
  * points for a vessel to settle; closer to the edge it is balanced, not standing.
  */
 export const SUPPORT_MARGIN = 0.02;
+/**
+ * Landing-leg suspension. A fully deployed leg's foot is a spring-damper, not a rigid stop: it
+ * may sink up to LEG_STROKE metres into the ground (the strut compressing), pushed back by a
+ * spring and a damper sized so that with ALL the vessel's feet down it would bounce at
+ * LEG_SPRING_HZ. Each foot point gets an equal share of the vessel's mass. Past the stroke the
+ * foot is a rigid contact again.
+ *
+ * Compression is lightly damped and extension heavily (LEG_EXTENSION_DAMPING_RATIO): the first
+ * foot down must not slam (a stiff or strongly damped first foot is a pivot, and turns a lander's
+ * fall into spin before its other foot arrives), and what the springs take in must not come back
+ * out as a bounce. With rigid feet a lander touching down one foot first (any slope, any tilt)
+ * bounced off the other foot and toppled.
+ */
+export const LEG_SPRING_HZ = 1.5;
+export const LEG_DAMPING_RATIO = 0.3;
+export const LEG_EXTENSION_DAMPING_RATIO = 3;
+export const LEG_STROKE = 0.6;
+/**
+ * Legs are sprung only while the vessel's nose is within this angle (rad) of the ground's normal
+ * (loaded along their struts). A vessel falling on its side meets the ground with rigid feet.
+ */
+export const LEG_SPRING_MAX_TILT = Math.PI / 4;
+/**
+ * A vessel on its legs settles only once every foot on its spring moves slower than this (m/s)
+ * along the ground's normal: the struts have finished re-extending.
+ */
+export const LEG_REST_SPEED = 0.02;
+/**
+ * ...and once its leg springs together push no harder than this many times its weight (at rest
+ * they push exactly its weight, less what any rigid point carries).
+ */
+export const LEG_REST_LOAD = 1.25;
+/**
+ * Friction coefficient of a foot pad on its spring (GROUND_FRICTION elsewhere). Pads skid on
+ * loose ground: a lander touching down with some sideways drift slides a little instead of
+ * tripping over its feet. A lander still stands on slopes up to atan(0.4), about 22 degrees.
+ */
+export const LEG_FOOT_FRICTION = 0.4;
 /** Friction coefficient for the toppling contact impulse. */
 export const GROUND_FRICTION = 0.8;
 /** Sequential-impulse passes over the contact points per sub-step. */

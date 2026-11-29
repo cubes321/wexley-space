@@ -148,7 +148,7 @@ export function stepFlight(v: VesselState, dt: number, rotate: number, ctx: Step
   for (let i = 0; i < n; i++) {
     const t0 = ut + i * h;
     if (!integrate(v, h, rotate, body, ctx, t0)) return 'removed';
-    const contact = resolveTerrainContact(v, ctx.system, ctx.catalogue, t0 + h, ctx.events);
+    const contact = resolveTerrainContact(v, ctx.system, ctx.catalogue, t0 + h, ctx.events, h);
     if (contact === 'crashed') {
       ctx.events.push({ type: 'vesselRemoved', ut: t0 + h, vesselId: v.id, reason: 'crashed' });
       return 'removed';
